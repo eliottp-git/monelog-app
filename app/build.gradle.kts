@@ -25,10 +25,13 @@ abstract class CopySeedTask : DefaultTask() {
         source.files.firstOrNull { it.exists() }?.copyTo(out.resolve("history.json"), overwrite = true)
     }
 }
+// -Ppublic builds the app as anyone would from this repo: no bundled history and no built-in
+// Supabase project (sync stays off until a project is entered in Settings).
+val publicBuild = project.hasProperty("public")
 val copySeed = tasks.register<CopySeedTask>("copySeed") {
     // -PnoSeed builds a clean app, as a fresh install from this repo would be.
     val seed = localProps.getProperty("seed.file")
-    if (seed != null && !project.hasProperty("noSeed")) source.from(rootProject.file(seed))
+    if (seed != null && !project.hasProperty("noSeed") && !publicBuild) source.from(rootProject.file(seed))
 }
 
 android {
@@ -41,13 +44,28 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
-        buildConfigField("String", "SUPABASE_URL", "\"${localProps.getProperty("supabase.url", "")}\"")
-        buildConfigField("String", "SUPABASE_KEY", "\"${localProps.getProperty("supabase.key", "")}\"")
+        val sbUrl = if (publicBuild) "" else localProps.getProperty("supabase.url", "")
+        val sbKey = if (publicBuild) "" else localProps.getProperty("supabase.key", "")
+        buildConfigField("String", "SUPABASE_URL", "\"$sbUrl\"")
+        buildConfigField("String", "SUPABASE_KEY", "\"$sbKey\"")
+    }
+
+    // Release signing comes from local.properties (release.storeFile, release.storePassword,
+    // release.keyAlias, release.keyPassword); without them the release build is unsigned.
+    val releaseStore = localProps.getProperty("release.storeFile")
+    signingConfigs {
+        if (releaseStore != null) create("release") {
+            storeFile = rootProject.file(releaseStore)
+            storePassword = localProps.getProperty("release.storePassword")
+            keyAlias = localProps.getProperty("release.keyAlias")
+            keyPassword = localProps.getProperty("release.keyPassword")
+        }
     }
 
     buildTypes {
         release {
             optimization { enable = false }
+            if (releaseStore != null) signingConfig = signingConfigs.getByName("release")
         }
     }
     compileOptions {
