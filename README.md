@@ -1,0 +1,25 @@
+# Monelog
+
+A personal-finance calendar for Android.
+
+Kotlin + Jetpack Compose. Application id `com.monelog.app`.
+
+<p>
+  <img src="docs/screenshots/feed.png" width="19%" alt="Calendar feed" />
+  <img src="docs/screenshots/analytics-summary.png" width="19%" alt="Analytics summary" />
+  <img src="docs/screenshots/analytics-charts.png" width="19%" alt="Expenses by month and by category" />
+  <img src="docs/screenshots/analytics-by-category.png" width="19%" alt="Expenses by month and category" />
+  <img src="docs/screenshots/categories.png" width="19%" alt="Categories" />
+</p>
+
+- **Calendar feed**: month chips, month balance, income/expense cards (tap to filter), records grouped by day with daily totals.
+- **Add/edit**: + opens a speed dial with your most-used categories, Expense and Income. Form: category, name, amount with calculator, currency chips, date, time, note, and repeat (daily, weekly, monthly, last day of the month; never, after N times or on a date).
+- **Recurring records**: occurrences up to today are saved as real records linked to their rule; future ones are shown from the rule. Edit or delete one occurrence or the rest of the series.
+- **Analytics**: period, category and currency filters; totals, savings, expense-to-income ratio and insights; charts by month or day, by category, and by month and category.
+- **Categories**: expense/income lists, add, rename, icon, colour, reorder, delete when unused. A fresh install starts with a set of common categories.
+- **Currencies**: a main currency and up to a few secondary ones shown under every record, each converted at **that record's day's rate** from the free fawazahmed0 currency-api, cached per day.
+- **Data**: import CSV (a template can be saved and opened from Settings) and export CSV, either everything or a date range. Optionally, a history file named by `seed.file=…` in `local.properties` is bundled at build time and imported on first launch with stable ids; it is never part of this repo.
+- **Sync**: every write goes to an `outbox` table; a WorkManager job pushes it to Supabase (PostgREST upsert) when online, then pulls server changes since the last pull. See `supabase/SETUP.md` and `supabase/schema.sql`.
+
+Build: `./gradlew :app:installDebug` (with Android Studio's JDK as `JAVA_HOME`).
+Supabase defaults can be built in through `local.properties`: `supabase.url=…` and `supabase.key=…`. To build without any bundled history, run `./gradlew assembleDebug -PnoSeed`.

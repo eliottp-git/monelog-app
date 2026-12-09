@@ -1,0 +1,9 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- calendar page with a coin: original artwork -->
+    <path android:fillColor="#FFFFFF" android:pathData="M34,36h40a6,6 0 0 1 6,6v30a6,6 0 0 1 -6,6h-40a6,6 0 0 1 -6,-6v-30a6,6 0 0 1 6,-6z"/>
+    <path android:fillColor="#4494F1" android:pathData="M28,42a6,6 0 0 1 6,-6h40a6,6 0 0 1 6,6v6h-52z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M40,30h4v10h-4zM64,30h4v10h-4z"/>
+    <path android:fillColor="#3CC46E" android:pathData="M54,52a10,10 0 1 1 0,20a10,10 0 1 1 0,-20z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M52.5,56h3v12h-3z"/>
+</vector>
