@@ -39,6 +39,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -81,6 +83,15 @@ fun CalendarScreen(
     var dialOpen by remember { mutableStateOf(false) }
     var quick by remember { mutableStateOf<List<CategoryEntity>>(emptyList()) }
     val listState = rememberLazyListState()
+    // Kept here, not in the header: the header leaves composition when it scrolls off screen,
+    // and a fresh chip row would start at the first month and visibly slide back on return.
+    val chipState = rememberLazyListState()
+    // The month the chip row was last placed for: only a change of month slides the row.
+    val chipsPlacedFor = remember { mutableStateOf<YearMonth?>(null) }
+    // Last measured height of the header, so a scroll to the top knows how far it has to go.
+    // Starts from a typical height, as the feed can open scrolled past the header.
+    val typicalHeader = with(androidx.compose.ui.platform.LocalDensity.current) { 300.dp.roundToPx() }
+    var headerHeight by remember { mutableStateOf(typicalHeader) }
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
     // null = everything, true = income only, false = expenses only. Tap the same card again to clear.
@@ -138,11 +149,12 @@ fun CalendarScreen(
             contentPadding = PaddingValues(bottom = 120.dp),
         ) {
             item(key = "header") {
-                Header(
+                Box(Modifier.onSizeChanged { headerHeight = it.height }) { Header(
                     state = state, months = months, selected = selected,
+                    chipState = chipState, chipsPlacedFor = chipsPlacedFor,
                     onSelect = { vm.month.value = it }, onOpenSettings = onOpenSettings, onOpenAnalytics = onOpenAnalytics,
                     filter = filter, onFilter = { f -> filter = if (filter == f) null else f },
-                )
+                ) }
             }
             if (importing != null) {
                 item { Text(importing!!, Modifier.padding(16.dp), color = Muted) }
@@ -171,7 +183,7 @@ fun CalendarScreen(
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 28.dp),
         ) {
             SmallFloatingActionButton(
-                onClick = { scope.launch { listState.smoothScrollToTop() } },
+                onClick = { scope.launch { listState.smoothScrollToTop(headerHeight) } },
                 containerColor = Surface2, contentColor = Color.White, shape = CircleShape,
             ) { Icon(Icons.Filled.KeyboardArrowUp, "Back to the 1st of the month") }
         }
@@ -220,7 +232,8 @@ fun CalendarScreen(
 
 @Composable
 private fun Header(
-    state: MonthState, months: List<YearMonth>, selected: YearMonth,
+    state: MonthState, months: List<YearMonth>, selected: YearMonth, chipState: androidx.compose.foundation.lazy.LazyListState,
+    chipsPlacedFor: androidx.compose.runtime.MutableState<YearMonth?>,
     onSelect: (YearMonth) -> Unit, onOpenSettings: () -> Unit, onOpenAnalytics: () -> Unit,
     filter: Boolean?, onFilter: (Boolean) -> Unit,
 ) {
@@ -254,10 +267,20 @@ private fun Header(
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
         }
-        val chipState = rememberLazyListState()
         LaunchedEffect(selected, months.size) {
             val i = months.indexOf(selected)
-            if (i >= 0) chipState.animateScrollToItem(maxOf(0, i - 1))
+            if (i < 0) return@LaunchedEffect
+            val target = maxOf(0, i - 1)
+            if (chipState.firstVisibleItemIndex == target && chipState.firstVisibleItemScrollOffset == 0) {
+                chipsPlacedFor.value = selected
+                return@LaunchedEffect
+            }
+            // Slide only when the user picked another month that is on screen. When the header
+            // comes back into view, or the month list loads, place the row without animating.
+            val picked = chipsPlacedFor.value != null && chipsPlacedFor.value != selected
+            chipsPlacedFor.value = selected
+            if (picked && chipState.layoutInfo.visibleItemsInfo.any { it.index == i }) chipState.animateScrollToItem(target)
+            else chipState.scrollToItem(target)
         }
         LazyRow(
             state = chipState, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
@@ -401,16 +424,40 @@ private fun DialPill(label: String, icon: androidx.compose.ui.graphics.vector.Im
 }
 
 /**
- * One continuous eased scroll to the top. animateScrollToItem jumps when the target is far
- * off screen, which flickers; this estimates the distance from the visible rows instead.
+ * One continuous scroll to the top that slows down as it arrives.
+ *
+ * The distance to the top is re-measured every frame: rows that are off screen are estimated
+ * from the visible ones, and the estimate becomes exact once the header is on screen. So the
+ * scroll lands exactly on the top in one motion, with no second correcting jump at the end
+ * (which is what animateScrollToItem, or a single tween over an estimated distance, does).
  */
-private suspend fun androidx.compose.foundation.lazy.LazyListState.smoothScrollToTop() {
-    val visible = layoutInfo.visibleItemsInfo
-    if (visible.isEmpty()) return
-    val avg = visible.sumOf { it.size }.toFloat() / visible.size
-    val distance = firstVisibleItemIndex * avg + firstVisibleItemScrollOffset
-    val ms = (300 + distance / 12).toInt().coerceAtMost(700)
-    animateScrollBy(-distance, androidx.compose.animation.core.tween(ms, easing = androidx.compose.animation.core.FastOutSlowInEasing))
-    // The estimate can be a little off: settle exactly on the top without a visible jump.
-    if (firstVisibleItemIndex != 0 || firstVisibleItemScrollOffset != 0) animateScrollToItem(0)
+private suspend fun androidx.compose.foundation.lazy.LazyListState.smoothScrollToTop(headerHeight: Int) {
+    fun remaining(): Float {
+        val info = layoutInfo.visibleItemsInfo
+        if (info.isEmpty()) return 0f
+        val first = info.first()
+        if (first.index == 0) return -first.offset.toFloat()
+        val rows = info.filter { it.index != 0 }
+        val avg = rows.sumOf { it.size }.toFloat() / rows.size
+        val header = if (headerHeight > 0) headerHeight.toFloat() else avg
+        return header + (first.index - 1) * avg - first.offset
+    }
+    scroll {
+        var lastNanos = 0L
+        var elapsed = 0f
+        while (true) {
+            val left = remaining()
+            if (left < 1f) break
+            val now = withFrameNanos { it }
+            val dt = if (lastNanos == 0L) 16.7f else ((now - lastNanos) / 1_000_000f).coerceIn(1f, 50f)
+            lastNanos = now
+            elapsed += dt
+            // Cover about 20% of what is left per 60 Hz frame (ease-out), after a short ramp-up.
+            val share = 1f - Math.pow(0.80, dt / 16.7).toFloat()
+            val ramp = (elapsed / 120f).coerceAtMost(1f)
+            val step = (left * share * ramp).coerceAtLeast(minOf(left, 8f))
+            if (scrollBy(-step) == 0f) break
+        }
+    }
+    if (firstVisibleItemIndex != 0 || firstVisibleItemScrollOffset != 0) scrollToItem(0)
 }
