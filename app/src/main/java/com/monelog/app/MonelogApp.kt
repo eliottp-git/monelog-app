@@ -37,8 +37,8 @@ class Services(app: Application) {
     val scheduler = SyncScheduler(app)
     val repo = Repository(db, scheduler, fx, prefs)
     val api = SupabaseApi(http, prefs)
-    val sync = SyncManager(db, api, prefs, afterPull = { cats ->
-        if (cats > 0) repo.dropUnusedDefaults() else repo.ensureDefaultCategories()
+    val sync = SyncManager(db, api, prefs, beforeFirstPush = repo::settleDefaultCategories, afterPull = { cats ->
+        if (cats == 0) repo.ensureDefaultCategories()
         repo.materializeDue()
     })
     val importer = HistoryImporter(app, db)
