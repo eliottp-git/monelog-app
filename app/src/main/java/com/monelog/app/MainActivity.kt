@@ -23,6 +23,8 @@ import com.monelog.app.ui.categories.CategoriesScreen
 import com.monelog.app.ui.categories.EditCategoryScreen
 import com.monelog.app.ui.details.DetailsScreen
 import com.monelog.app.ui.edit.EditTransactionScreen
+import com.monelog.app.ui.search.SearchScreen
+import com.monelog.app.ui.search.SearchViewModel
 import com.monelog.app.ui.settings.SettingsScreen
 import com.monelog.app.ui.theme.Bg
 import com.monelog.app.ui.theme.MonelogTheme
@@ -48,6 +50,7 @@ class MainActivity : ComponentActivity() {
                             services, vm,
                             onOpenSettings = { nav.navigate("settings") },
                             onOpenAnalytics = { nav.navigate("analytics") },
+                            onOpenSearch = { nav.navigate("search") },
                             onAdd = { income, cat -> nav.navigate("edit?income=$income" + (cat?.let { "&category=$it" } ?: "")) },
                             onOpen = { nav.navigate("details/$it") },
                         )
@@ -78,6 +81,13 @@ class MainActivity : ComponentActivity() {
                             override fun <T : ViewModel> create(modelClass: Class<T>): T = AnalyticsViewModel(services) as T
                         })
                         AnalyticsScreen(avm, onBack = { nav.popBackStack() })
+                    }
+                    composable("search") {
+                        val svm: SearchViewModel = viewModel(factory = object : ViewModelProvider.Factory {
+                            @Suppress("UNCHECKED_CAST")
+                            override fun <T : ViewModel> create(modelClass: Class<T>): T = SearchViewModel(services) as T
+                        })
+                        SearchScreen(svm, onBack = { nav.popBackStack() }, onOpen = { nav.navigate("details/$it") })
                     }
                     composable("settings") {
                         SettingsScreen(services, onBack = { nav.popBackStack() }, onCategories = { nav.navigate("categories") })

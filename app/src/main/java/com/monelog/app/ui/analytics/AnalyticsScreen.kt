@@ -35,12 +35,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.monelog.app.data.CategoryEntity
 import com.monelog.app.ui.CategoryIcons
+import com.monelog.app.ui.DateRangeDialog
 import com.monelog.app.ui.Money
 import com.monelog.app.ui.theme.*
-import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
-import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
@@ -163,22 +162,8 @@ private fun PeriodBar(p: Period, onChange: (Period) -> Unit) {
             if (step != null) IconButton(onClick = { step(1) }, modifier = Modifier.size(36.dp)) { Icon(Icons.Filled.ChevronRight, "Next") }
         }
     }
-    if (picking) {
-        val st = rememberDateRangePickerState(
-            initialSelectedStartDateMillis = (p as? Period.Custom)?.from?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli(),
-            initialSelectedEndDateMillis = (p as? Period.Custom)?.to?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli(),
-        )
-        DatePickerDialog(
-            onDismissRequest = { picking = false },
-            confirmButton = {
-                TextButton(enabled = st.selectedStartDateMillis != null, onClick = {
-                    val a = Instant.ofEpochMilli(st.selectedStartDateMillis!!).atZone(ZoneOffset.UTC).toLocalDate()
-                    val b = st.selectedEndDateMillis?.let { Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate() } ?: a
-                    onChange(Period.Custom(a, b)); picking = false
-                }) { Text("Apply") }
-            },
-            dismissButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } },
-        ) { DateRangePicker(st, Modifier.weight(1f), title = { Text("Choose Dates", Modifier.padding(start = 24.dp, top = 16.dp)) }) }
+    if (picking) DateRangeDialog((p as? Period.Custom)?.from, (p as? Period.Custom)?.to, onDismiss = { picking = false }) { a, b ->
+        onChange(Period.Custom(a, b)); picking = false
     }
 }
 
@@ -217,7 +202,7 @@ private fun FilterRow(f: Filters, cats: List<CategoryEntity>, r: Report?, onCate
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CategorySheet(cats: List<CategoryEntity>, chosen: Set<String>, onDismiss: () -> Unit, onApply: (Set<String>) -> Unit) {
+fun CategorySheet(cats: List<CategoryEntity>, chosen: Set<String>, onDismiss: () -> Unit, onApply: (Set<String>) -> Unit) {
     var sel by remember { mutableStateOf(chosen) }
     ModalBottomSheet(onDismissRequest = { onApply(sel); onDismiss() }, containerColor = Surface1, contentColor = OnCard) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {

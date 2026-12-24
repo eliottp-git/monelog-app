@@ -37,6 +37,9 @@ interface TransactionDao {
     @Query("SELECT from_ts, currency FROM transactions WHERE deleted = 0")
     suspend fun allDatesAndCurrencies(): List<DateCurrency>
 
+    @Query("SELECT DISTINCT currency FROM transactions WHERE deleted = 0 AND removed = 0 ORDER BY currency")
+    fun observeCurrencies(): Flow<List<String>>
+
     @Query("SELECT category_id AS categoryId, COUNT(*) AS n FROM transactions WHERE deleted = 0 AND from_ts >= :since AND category_id IS NOT NULL GROUP BY category_id ORDER BY n DESC")
     suspend fun categoryUsage(since: Long): List<CategoryUsage>
 
