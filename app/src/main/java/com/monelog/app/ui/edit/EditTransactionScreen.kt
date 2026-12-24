@@ -13,15 +13,20 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material3.*
@@ -31,9 +36,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -301,15 +312,10 @@ fun EditTransactionScreen(
     }
 
     if (showCatSheet) {
-        ModalBottomSheet(onDismissRequest = { showCatSheet = false }, containerColor = Surface1) {
-            Text(if (isIncome) "Income category" else "Expense category", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleMedium)
-            LazyVerticalGrid(GridCells.Fixed(4), contentPadding = PaddingValues(12.dp), modifier = Modifier.heightIn(max = 520.dp)) {
-                items(choices, key = { it.id }) { c ->
-                    CategoryCell(c, selected = c.id == categoryId) { categoryId = c.id; showCatSheet = false }
-                }
-            }
-            Spacer(Modifier.height(24.dp))
-        }
+        CategoryPickerSheet(
+            title = if (isIncome) "Income category" else "Expense category",
+            choices = choices, selectedId = categoryId, onDismiss = { showCatSheet = false },
+        ) { categoryId = it.id; showCatSheet = false }
     }
     if (showDate) {
         val st = rememberDatePickerState(initialSelectedDateMillis = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
@@ -375,6 +381,61 @@ fun EditTransactionScreen(
             text = { TimePicker(st) },
         )
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CategoryPickerSheet(
+    title: String, choices: List<CategoryEntity>, selectedId: String?,
+    onDismiss: () -> Unit, onPick: (CategoryEntity) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val matches = remember(choices, query) { choices.filter { CategorySearch.matches(it.name, query) } }
+    val grid = rememberLazyGridState()
+    LaunchedEffect(query) { grid.scrollToItem(0) }
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Surface1) {
+        Text(title, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleMedium)
+        SearchField(query, { query = it }, Modifier.padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 8.dp))
+        // The full grid keeps its place while filtering, so the sheet does not jump at each letter.
+        Box(Modifier.heightIn(max = 520.dp)) {
+            LazyVerticalGrid(GridCells.Fixed(4), state = grid, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp), modifier = if (query.isBlank()) Modifier else Modifier.fillMaxHeight()) {
+                items(matches, key = { it.id }) { c -> CategoryCell(c, selected = c.id == selectedId) { onPick(c) } }
+            }
+            if (matches.isEmpty() && query.isNotBlank()) {
+                Text("No category matches \u201c${query.trim()}\u201d", Modifier.fillMaxWidth().padding(28.dp), color = Muted, textAlign = TextAlign.Center)
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+/** A search box slimmer than Material's 56 dp text field. */
+@Composable
+private fun SearchField(query: String, onQuery: (String) -> Unit, modifier: Modifier = Modifier) {
+    val focus = LocalFocusManager.current
+    BasicTextField(
+        value = query, onValueChange = onQuery, singleLine = true,
+        modifier = modifier.fillMaxWidth().semantics { contentDescription = "Search categories" },
+        textStyle = TextStyle(color = Color.White, fontSize = 15.sp), cursorBrush = SolidColor(Accent),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+        decorationBox = { field ->
+            Row(
+                Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(14.dp)).background(Surface2).padding(start = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Search, null, Modifier.size(20.dp), tint = Muted)
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.weight(1f)) {
+                    if (query.isEmpty()) Text("Search", color = Muted, fontSize = 15.sp)
+                    field()
+                }
+                if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Filled.Close, "Clear search", Modifier.size(18.dp), tint = Muted)
+                } else Spacer(Modifier.width(12.dp))
+            }
+        },
+    )
 }
 
 @Composable
