@@ -1,5 +1,12 @@
 package com.monelog.app.ui.edit
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -12,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Schedule
@@ -23,6 +31,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -76,6 +86,7 @@ fun EditTransactionScreen(
     var name by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
     var showCatSheet by remember { mutableStateOf(id == null && presetCategoryId == null) }
     var showDate by remember { mutableStateOf(false) }
     var showTime by remember { mutableStateOf(false) }
@@ -120,19 +131,82 @@ fun EditTransactionScreen(
     val category = categories.firstOrNull { it.id == categoryId }
     val choices = categories.filter { it.isIncome == isIncome }
 
+    val submit: () -> Unit = {
+        val price = Calc.eval(amount)
+        when {
+            saving -> Unit // already on its way: a second tap must not add a second record
+            category == null -> error = "Choose a category"
+            price == null || price < 0 -> error = "Enter an amount"
+            repeatType != null && (repeatEvery.toIntOrNull() ?: 0) < 1 -> error = "Repeat every must be at least 1"
+            repeatType != null && endsType == "COUNT" && (endsCount.toIntOrNull() ?: 0) < 1 -> error = "Enter how many times"
+            repeatType != null && endsType == "DATE" && (endsDate == null || endsDate!!.isBefore(date)) -> error = "Pick an end date after the start"
+            else -> scope.launch {
+                saving = true
+                services.fx.ensure(listOf(date))
+                val from = date.atTime(time).atZone(zone).toInstant().toEpochMilli()
+                val prev = existing
+                // Rate on the record's day (today's for future days), kept with the record.
+                val rate = services.fx.rate(currency, main, date) ?: 0.0
+                val base = prev ?: TransactionEntity(id = UUID.randomUUID().toString(), name = "", price = 0.0, currency = currency, categoryId = null, from = from, completed = true)
+                val edited = base.copy(
+                    name = name.trim().ifEmpty { category.name },
+                    description = description.trim().ifEmpty { null },
+                    price = price, currency = currency, categoryId = category.id, from = from,
+                    completed = true, color = category.color, categoryIconColor = category.color,
+                    currencyRateWhenPaid = rate,
+                )
+                val settings = currentSettings(repeatType, repeatEvery, endsType, endsCount, endsDate)
+                services.prefs.lastUsedCurrency = currency
+                when {
+                    prev?.baseId != null -> { askScope = edited; saving = false; return@launch }
+                    settings != null -> services.repo.saveWithRepeat(edited, settings, existing = prev != null)
+                    else -> services.repo.saveTransaction(edited)
+                }
+                onDone()
+            }
+        }
+    }
+
+    // The top create button stands in for the bottom one while that is scrolled out of view.
+    val scroll = rememberScrollState()
+    var submitMiddle by remember { mutableStateOf<Float?>(null) }
+    val submitVisible by remember { derivedStateOf { submitMiddle?.let { it <= scroll.value + scroll.viewportSize } ?: true } }
+
     Scaffold(
         containerColor = Bg,
         topBar = {
-            TopAppBar(
-                title = { Text(if (id != null) "Edit" else if (isIncome) "New income" else "New expense", fontWeight = FontWeight.Bold) },
-                navigationIcon = { IconButton(onClick = onDone) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Bg),
-            )
+            Column {
+                TopAppBar(
+                    title = { Text(if (id != null) "Edit" else if (isIncome) "New income" else "New expense", fontWeight = FontWeight.Bold) },
+                    navigationIcon = { IconButton(onClick = onDone) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                    actions = {
+                        AnimatedVisibility(
+                            visible = id == null && !submitVisible,
+                            enter = fadeIn() + scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow), initialScale = 0.6f),
+                            exit = fadeOut() + scaleOut(targetScale = 0.6f),
+                        ) {
+                            Button(
+                                onClick = submit, modifier = Modifier.padding(end = 10.dp).height(40.dp),
+                                contentPadding = PaddingValues(start = 12.dp, end = 16.dp),
+                            ) {
+                                Icon(Icons.Filled.Add, null, Modifier.size(20.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Create", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Bg),
+                )
+                // The message under the form is out of view along with the bottom button.
+                AnimatedVisibility(visible = error != null && !submitVisible) {
+                    Text(error.orEmpty(), Modifier.padding(horizontal = 18.dp, vertical = 6.dp), color = ExpenseRed)
+                }
+            }
         },
     ) { pad ->
         if (!loaded) return@Scaffold
         Column(
-            Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp),
+            Modifier.padding(pad).consumeWindowInsets(pad).imePadding().fillMaxSize().verticalScroll(scroll).padding(horizontal = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // Category
@@ -216,40 +290,10 @@ fun EditTransactionScreen(
             error?.let { Text(it, color = ExpenseRed) }
 
             Button(
-                onClick = {
-                    val price = Calc.eval(amount)
-                    when {
-                        category == null -> error = "Choose a category"
-                        price == null || price < 0 -> error = "Enter an amount"
-                        repeatType != null && (repeatEvery.toIntOrNull() ?: 0) < 1 -> error = "Repeat every must be at least 1"
-                        repeatType != null && endsType == "COUNT" && (endsCount.toIntOrNull() ?: 0) < 1 -> error = "Enter how many times"
-                        repeatType != null && endsType == "DATE" && (endsDate == null || endsDate!!.isBefore(date)) -> error = "Pick an end date after the start"
-                        else -> scope.launch {
-                            services.fx.ensure(listOf(date))
-                            val from = date.atTime(time).atZone(zone).toInstant().toEpochMilli()
-                            val prev = existing
-                            // Rate on the record's day (today's for future days), kept with the record.
-                            val rate = services.fx.rate(currency, main, date) ?: 0.0
-                            val base = prev ?: TransactionEntity(id = UUID.randomUUID().toString(), name = "", price = 0.0, currency = currency, categoryId = null, from = from, completed = true)
-                            val edited = base.copy(
-                                name = name.trim().ifEmpty { category.name },
-                                description = description.trim().ifEmpty { null },
-                                price = price, currency = currency, categoryId = category.id, from = from,
-                                completed = true, color = category.color, categoryIconColor = category.color,
-                                currencyRateWhenPaid = rate,
-                            )
-                            val settings = currentSettings(repeatType, repeatEvery, endsType, endsCount, endsDate)
-                            services.prefs.lastUsedCurrency = currency
-                            when {
-                                prev?.baseId != null -> { askScope = edited; return@launch }
-                                settings != null -> services.repo.saveWithRepeat(edited, settings, existing = prev != null)
-                                else -> services.repo.saveTransaction(edited)
-                            }
-                            onDone()
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(20.dp),
+                onClick = submit,
+                modifier = Modifier.fillMaxWidth().height(56.dp)
+                    .onGloballyPositioned { submitMiddle = it.positionInParent().y + it.size.height / 2f },
+                shape = RoundedCornerShape(20.dp),
             ) { Text(if (id == null) "Create" else "Save", fontSize = 18.sp, fontWeight = FontWeight.Bold) }
             TextButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Cancel", fontSize = 17.sp, color = Color.White) }
             Spacer(Modifier.height(24.dp))
