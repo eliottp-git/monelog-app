@@ -85,16 +85,20 @@ class Repository(
         prefs.pendingDefaultCategories = list.map { it.id }.toSet()
     }
 
-    /** After a pull brought the account's own categories: drop starter ones that were never used. */
-    suspend fun dropUnusedDefaults() {
+    /**
+     * Runs before this phone's first push. [cloudIds] are the categories the account already has: with
+     * none it is a new account, so every starter category is kept and uploaded; otherwise the starter
+     * ones that were never used and are not in the account are dropped.
+     */
+    suspend fun settleDefaultCategories(cloudIds: Set<String>) {
         val pending = prefs.pendingDefaultCategories
         if (pending.isEmpty()) return
-        val unused = pending.filter { db.transactions().countForCategory(it) == 0 }
-        db.categories().deleteHard(unused)
+        val drop = if (cloudIds.isEmpty()) emptySet()
+        else pending.filter { it !in cloudIds && db.transactions().countForCategory(it) == 0 }.toSet()
+        if (drop.isNotEmpty()) db.categories().deleteHard(drop.toList())
+        // Insert-only, so a copy the account already has (and maybe edited) wins.
+        db.outbox().enqueueIfAbsent((pending - drop).map { OutboxEntry(tableName = "categories", rowId = it, insertOnly = true) })
         prefs.pendingDefaultCategories = emptySet()
-        // Any starter category already in use stays and goes up to the cloud.
-        val kept = pending - unused.toSet()
-        if (kept.isNotEmpty()) db.outbox().enqueue(kept.map { OutboxEntry(tableName = "categories", rowId = it) })
     }
 
     /** A starter category goes to the cloud the first time it is used. */

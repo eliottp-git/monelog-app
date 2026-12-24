@@ -58,6 +58,8 @@ class SyncManager(
     private val db: AppDatabase,
     private val api: SupabaseApi,
     private val prefs: Prefs,
+    /** Runs while starter categories are still local-only, with the ids of the account's own categories. */
+    private val beforeFirstPush: suspend (cloudCategoryIds: Set<String>) -> Unit = {},
     /** Runs after each pull, to save any recurring occurrence that has come due. */
     private val afterPull: suspend (pulledCategories: Int) -> Unit = {},
 ) {
@@ -66,6 +68,8 @@ class SyncManager(
     suspend fun syncOnce() {
         if (!api.isSignedIn) return
         prefs.setSyncStatus("Syncing…")
+        // Asked before anything is sent: afterwards, this phone's own upload would look like an existing account.
+        if (prefs.pendingDefaultCategories.isNotEmpty()) beforeFirstPush(cloudCategoryIds())
         val pushed = push()
         val counts = tables.associateWith { pull(it) }
         val pulled = counts.values.sum()
@@ -74,6 +78,11 @@ class SyncManager(
             "Last synced ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date())}" +
                 " · sent $pushed, received $pulled"
         )
+    }
+
+    private suspend fun cloudCategoryIds(): Set<String> {
+        val text = api.changedSince("categories", "1970-01-01T00:00:00Z", 0, 1000)
+        return api.json.decodeFromString(ListSerializer(CategoryDto.serializer()), text).map { it.id }.toSet()
     }
 
     private suspend fun push(): Int {

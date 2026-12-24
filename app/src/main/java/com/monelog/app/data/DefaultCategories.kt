@@ -5,8 +5,8 @@ import java.util.UUID
 
 /**
  * Starter categories for a fresh install that has no categories at all (no imported history,
- * nothing in the cloud). They stay local until used or edited, so signing in to an account that
- * already has categories never leaves duplicates behind.
+ * nothing in the cloud). They stay local until the first sync, which uploads them to a new account
+ * but drops the unused ones if the account already has categories, so no duplicates are left behind.
  */
 object DefaultCategories {
     private val expenses = listOf(

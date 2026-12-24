@@ -41,7 +41,7 @@ class Prefs(context: Context) {
         get() = sp.getString("last_currency", null)
         set(v) = sp.edit().putString("last_currency", v).apply()
 
-    /** Starter categories not yet used or edited, so not yet sent to the cloud. */
+    /** Starter categories not yet used, edited or settled by a first sync, so not yet sent to the cloud. */
     var pendingDefaultCategories: Set<String>
         get() = sp.getStringSet("pending_default_categories", emptySet())!!.toSet()
         set(v) = sp.edit().putStringSet("pending_default_categories", v).apply()
