@@ -68,6 +68,20 @@ class TransactionSearchTest {
         assertEquals("2", ids(TransactionQuery("tea 12")))
     }
 
+    @Test fun decimalsOfAnAmountAreOptional() {
+        val some = listOf(rec("a", "A", "2026-06-01", 1400.66), rec("b", "B", "2026-06-01", 14000.0), rec("c", "C", "2026-06-01", 0.5),
+            rec("d", "D", "2026-06-01", 700.0, cur = "EUR"), rec("e", "E", "2026-06-01", 1400.0))
+        fun find(s: String) = TransactionSearch.run(TransactionQuery(s), some, listOf("USD"), today, fx).records.map { it.tx.id }.sorted().joinToString("")
+        listOf("1,400", "1400", "1400.").forEach { assertEquals(it, "ae", find(it)) } // 700 EUR is 1,400 USD, but was not entered so
+        assertEquals("a", find("1,400.6"))
+        assertEquals("a", find("1400.66"))
+        assertEquals("e", find("1,400.00"))
+        assertEquals("b", find("14,000"))
+        assertEquals("", find("140"))
+        assertEquals("c", find("0.5"))
+        assertEquals("c", find("0"))
+    }
+
     @Test fun textOperators() {
         assertEquals("12", rule(TextOp.CONTAINS, "tea"))
         assertEquals("1", rule(TextOp.STARTS_WITH, "green"))

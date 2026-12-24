@@ -14,6 +14,8 @@ class SearchRecord(val tx: TransactionEntity, val category: CategoryEntity?, par
     internal val note = listOfNotNull(tx.description?.let(TextFold::fold)?.takeIf { it.isNotEmpty() })
     internal val categoryNames = listOfNotNull(category, parent).map { TextFold.fold(it.name) }
     internal val all = name + note + categoryNames
+    /** The amount as entered, such as "1400.66" or ".50", with at least two decimals and no leading zero. */
+    internal val amountText = BigDecimal.valueOf(tx.price).let { if (it.scale() < 2) it.setScale(2) else it }.toPlainString().trimStart('0')
 }
 
 /** Income and expenses, both positive. */
@@ -114,12 +116,16 @@ object TransactionSearch {
     }
 
     private class Word(val text: String) {
-        /** "1,250.50" also finds that amount. */
-        val amount = text.takeIf { it.matches(number) }?.replace(",", "")?.toDoubleOrNull()?.let(::cents)
-        fun matches(r: SearchRecord) = r.all.any { text in it } || (amount != null && cents(r.tx.price) == amount)
+        /**
+         * A number also finds amounts as entered, never converted ones. The whole part must be the same and
+         * decimals may be left off or unfinished: "1,400" and "1400.6" find 1,400.66, but not 14,000.
+         */
+        private val amount = text.takeIf { it.matches(number) }?.replace(",", "")?.trimStart('0')
+            ?.let { if ('.' in it) it else "$it." }
+        fun matches(r: SearchRecord) = r.all.any { text in it } || (amount != null && r.amountText.startsWith(amount))
     }
 
-    private val number = Regex("\\d[\\d,]*(\\.\\d+)?")
+    private val number = Regex("\\d[\\d,]*(\\.\\d*)?")
     private val token = Regex("\"([^\"]*)\"|[^\\s\"]+")
 
     /** Splits on spaces, keeping "quoted words" together. An unclosed quote is ignored. */

@@ -14,7 +14,7 @@ All fields are optional, and every one that is set must match. `{}` finds every 
 
 | Field | Meaning |
 |---|---|
-| `keywords` | Words that must all appear in the name, note or category, in any order. `"Quotes"` keep words together. A number also finds that amount. |
+| `keywords` | Words that must all appear in the name, note or category, in any order. `"Quotes"` keep words together. A number also finds amounts as entered (not converted), with decimals optional: `1,400` finds 1,400.66 but not 14,000. |
 | `text_rules` | List of `{field, op, value}`. `field`: `any` (default), `name`, `note`, `category`. `op`: `contains` (default), `not_contains`, `starts_with`, `ends_with`, `equals`, `not_equals`. |
 | `match_rules` | `all` (default) or `any` of the text rules |
 | `from`, `to` | First and last day, both included, as `yyyy-MM-dd` |

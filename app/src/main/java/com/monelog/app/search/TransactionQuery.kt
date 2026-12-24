@@ -19,7 +19,7 @@ import java.time.format.DateTimeParseException
  */
 @Serializable
 data class TransactionQuery(
-    /** Words that must all appear in the name, note or category, or equal the amount. "Quotes" keep words together. */
+    /** Words that must all appear in the name, note or category, or be the amount as entered (decimals optional). "Quotes" keep words together. */
     val keywords: String = "",
     @SerialName("text_rules") val textRules: List<TextRule> = emptyList(),
     /** Whether a record must pass all of [textRules] or any one of them. */
