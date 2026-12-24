@@ -6,6 +6,7 @@ import com.monelog.app.Services
 import com.monelog.app.data.CategoryEntity
 import com.monelog.app.data.Recurrence
 import com.monelog.app.data.TransactionEntity
+import com.monelog.app.fx.FxRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -36,6 +37,16 @@ data class Row(
     fun amountIn(currency: String): Double =
         if (tx.currency.equals(currency, true)) tx.price * (if (isIncome) 1.0 else -1.0)
         else conversions.firstOrNull { it.currency == currency }?.amount ?: 0.0
+}
+
+/** A record as shown in a list: with its amount in the main and the other shown currencies. */
+fun buildRow(t: TransactionEntity, cat: CategoryEntity?, date: LocalDate, main: String, shown: List<String>, fx: FxRepository): Row {
+    val isIncome = cat?.isIncome ?: false
+    val sign = if (isIncome) 1.0 else -1.0
+    // With USD main and EUR/GBP secondary, a USD row shows EUR/GBP, a EUR row shows USD/GBP, and so on.
+    val targets = (listOf(main) + shown).distinct().filter { !it.equals(t.currency, true) }
+    return Row(t, cat, isIncome, date, fx.convert(t.price, t.currency, main, date)?.times(sign),
+        targets.map { c -> Conversion(c, fx.convert(t.price, t.currency, c, date)?.times(sign)) })
 }
 
 data class DayGroup(val date: LocalDate, val rows: List<Row>, val total: Double, val conversions: List<Conversion>)
@@ -91,16 +102,8 @@ class CalendarViewModel(private val s: Services) : ViewModel() {
         val byId = cats.associateBy { it.id }
         var missing = false
         val rows = list.map { t ->
-            val cat = t.categoryId?.let { byId[it] }
-            val isIncome = cat?.isIncome ?: false
-            val date = Instant.ofEpochMilli(t.from).atZone(zone).toLocalDate()
-            val sign = if (isIncome) 1.0 else -1.0
-            val inMain = s.fx.convert(t.price, t.currency, main, date)?.times(sign)
-            if (inMain == null) missing = true
-            // With USD main and EUR/GBP secondary, a USD row shows EUR/GBP, a EUR row shows USD/GBP, and so on.
-            val targets = (listOf(main) + shown).distinct().filter { !it.equals(t.currency, true) }
-            Row(t, cat, isIncome, date, inMain,
-                targets.map { c -> Conversion(c, s.fx.convert(t.price, t.currency, c, date)?.times(sign)) })
+            buildRow(t, t.categoryId?.let { byId[it] }, Instant.ofEpochMilli(t.from).atZone(zone).toLocalDate(), main, shown, s.fx)
+                .also { if (it.mainAmount == null) missing = true }
         }
         val others = shown.filter { !it.equals(main, true) }
         val days = rows.groupBy { it.date }.toSortedMap().map { (d, r) ->

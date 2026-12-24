@@ -58,6 +58,7 @@ import com.monelog.app.data.TransactionEntity
 import com.monelog.app.ui.Calc
 import com.monelog.app.ui.CategoryIcons
 import com.monelog.app.ui.Money
+import com.monelog.app.ui.SearchField
 import com.monelog.app.ui.theme.*
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -395,7 +396,7 @@ private fun CategoryPickerSheet(
     LaunchedEffect(query) { grid.scrollToItem(0) }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Surface1) {
         Text(title, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleMedium)
-        SearchField(query, { query = it }, Modifier.padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 8.dp))
+        SearchField(query, { query = it }, "Search categories", Modifier.padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 8.dp))
         // The full grid keeps its place while filtering, so the sheet does not jump at each letter.
         Box(Modifier.heightIn(max = 520.dp)) {
             LazyVerticalGrid(GridCells.Fixed(4), state = grid, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp), modifier = if (query.isBlank()) Modifier else Modifier.fillMaxHeight()) {
@@ -407,35 +408,6 @@ private fun CategoryPickerSheet(
         }
         Spacer(Modifier.height(24.dp))
     }
-}
-
-/** A search box slimmer than Material's 56 dp text field. */
-@Composable
-private fun SearchField(query: String, onQuery: (String) -> Unit, modifier: Modifier = Modifier) {
-    val focus = LocalFocusManager.current
-    BasicTextField(
-        value = query, onValueChange = onQuery, singleLine = true,
-        modifier = modifier.fillMaxWidth().semantics { contentDescription = "Search categories" },
-        textStyle = TextStyle(color = Color.White, fontSize = 15.sp), cursorBrush = SolidColor(Accent),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-        decorationBox = { field ->
-            Row(
-                Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(14.dp)).background(Surface2).padding(start = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Filled.Search, null, Modifier.size(20.dp), tint = Muted)
-                Spacer(Modifier.width(8.dp))
-                Box(Modifier.weight(1f)) {
-                    if (query.isEmpty()) Text("Search", color = Muted, fontSize = 15.sp)
-                    field()
-                }
-                if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Filled.Close, "Clear search", Modifier.size(18.dp), tint = Muted)
-                } else Spacer(Modifier.width(12.dp))
-            }
-        },
-    )
 }
 
 @Composable

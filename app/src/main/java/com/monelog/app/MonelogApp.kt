@@ -6,6 +6,7 @@ import com.monelog.app.data.Prefs
 import com.monelog.app.data.Repository
 import com.monelog.app.fx.FxRepository
 import com.monelog.app.importer.HistoryImporter
+import com.monelog.app.search.SearchService
 import com.monelog.app.sync.SupabaseApi
 import com.monelog.app.sync.SyncManager
 import com.monelog.app.sync.SyncScheduler
@@ -36,6 +37,7 @@ class Services(app: Application) {
     val fx = FxRepository(db.fx(), http, scope)
     val scheduler = SyncScheduler(app)
     val repo = Repository(db, scheduler, fx, prefs)
+    val search = SearchService(repo, fx, prefs)
     val api = SupabaseApi(http, prefs)
     val sync = SyncManager(db, api, prefs, beforeFirstPush = repo::settleDefaultCategories, afterPull = { cats ->
         if (cats == 0) repo.ensureDefaultCategories()

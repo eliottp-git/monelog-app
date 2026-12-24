@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material3.*
@@ -63,6 +64,7 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 private val chipFmt = DateTimeFormatter.ofPattern("MMM ''yy", Locale.US)
+private val fullDateFmt = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
 private val dayFmt = DateTimeFormatter.ofPattern("MMM d", Locale.US)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -72,6 +74,7 @@ fun CalendarScreen(
     vm: CalendarViewModel,
     onOpenSettings: () -> Unit,
     onOpenAnalytics: () -> Unit,
+    onOpenSearch: () -> Unit,
     onAdd: (isIncome: Boolean, categoryId: String?) -> Unit,
     onOpen: (id: String) -> Unit,
 ) {
@@ -152,7 +155,7 @@ fun CalendarScreen(
                 Box(Modifier.onSizeChanged { headerHeight = it.height }) { Header(
                     state = state, months = months, selected = selected,
                     chipState = chipState, chipsPlacedFor = chipsPlacedFor,
-                    onSelect = { vm.month.value = it }, onOpenSettings = onOpenSettings, onOpenAnalytics = onOpenAnalytics,
+                    onSelect = { vm.month.value = it }, onOpenSettings = onOpenSettings, onOpenAnalytics = onOpenAnalytics, onOpenSearch = onOpenSearch,
                     filter = filter, onFilter = { f -> filter = if (filter == f) null else f },
                 ) }
             }
@@ -182,10 +185,16 @@ fun CalendarScreen(
             showUp && !dialOpen, enter = fadeIn(), exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 28.dp),
         ) {
-            SmallFloatingActionButton(
-                onClick = { scope.launch { listState.smoothScrollToTop(headerHeight) } },
-                containerColor = Surface2, contentColor = Color.White, shape = CircleShape,
-            ) { Icon(Icons.Filled.KeyboardArrowUp, "Back to the 1st of the month") }
+            // The header, with its own search button, is off screen here.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SmallFloatingActionButton(onClick = onOpenSearch, containerColor = Surface2, contentColor = Color.White, shape = CircleShape) {
+                    Icon(Icons.Filled.Search, "Search")
+                }
+                SmallFloatingActionButton(
+                    onClick = { scope.launch { listState.smoothScrollToTop(headerHeight) } },
+                    containerColor = Surface2, contentColor = Color.White, shape = CircleShape,
+                ) { Icon(Icons.Filled.KeyboardArrowUp, "Back to the 1st of the month") }
+            }
         }
 
         // Speed dial scrim
@@ -234,7 +243,7 @@ fun CalendarScreen(
 private fun Header(
     state: MonthState, months: List<YearMonth>, selected: YearMonth, chipState: androidx.compose.foundation.lazy.LazyListState,
     chipsPlacedFor: androidx.compose.runtime.MutableState<YearMonth?>,
-    onSelect: (YearMonth) -> Unit, onOpenSettings: () -> Unit, onOpenAnalytics: () -> Unit,
+    onSelect: (YearMonth) -> Unit, onOpenSettings: () -> Unit, onOpenAnalytics: () -> Unit, onOpenSearch: () -> Unit,
     filter: Boolean?, onFilter: (Boolean) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
@@ -242,14 +251,17 @@ private fun Header(
             IconButton(onClick = onOpenSettings, modifier = Modifier.clip(CircleShape).background(Color(0x33FFFFFF))) {
                 Icon(Icons.Filled.Person, "Profile and settings")
             }
-            Spacer(Modifier.weight(1f))
-            Surface(shape = RoundedCornerShape(50), color = Color(0x33FFFFFF)) {
-                Text(
+            Surface(Modifier.weight(1f).padding(horizontal = 8.dp).wrapContentWidth(), shape = RoundedCornerShape(50), color = Color(0x33FFFFFF)) {
+                BasicText(
                     "${selected.month.getDisplayName(TextStyle.FULL, Locale.US)} ${if (selected.year != YearMonth.now().year) selected.year.toString() + " " else ""}Balance",
-                    Modifier.padding(horizontal = 18.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium,
+                    Modifier.padding(horizontal = 18.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium.copy(color = LocalContentColor.current),
+                    maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 16.sp),
                 )
             }
-            Spacer(Modifier.weight(1f))
+            IconButton(onClick = onOpenSearch, modifier = Modifier.clip(CircleShape).background(Color(0x33FFFFFF))) {
+                Icon(Icons.Filled.Search, "Search")
+            }
+            Spacer(Modifier.width(8.dp))
             IconButton(onClick = onOpenAnalytics, modifier = Modifier.clip(CircleShape).background(Color(0x33FFFFFF))) {
                 Icon(Icons.Filled.Insights, "Analytics")
             }
@@ -372,8 +384,9 @@ private fun DayHeader(day: DayGroup, main: String) {
     }
 }
 
+/** [showDate] is for lists that are not grouped by day. */
 @Composable
-private fun TransactionRow(row: Row, onClick: () -> Unit) {
+fun TransactionRow(row: Row, showDate: Boolean = false, onClick: () -> Unit) {
     val catColor = row.category?.let { Color(it.color) } ?: Muted
     Surface(
         onClick = onClick, shape = RoundedCornerShape(22.dp), color = Surface1,
@@ -399,7 +412,7 @@ private fun TransactionRow(row: Row, onClick: () -> Unit) {
                         Spacer(Modifier.width(4.dp))
                     }
                     Text(
-                        row.category?.name?.takeIf { it != row.tx.name }.orEmpty(),
+                        listOfNotNull(row.date.format(fullDateFmt).takeIf { showDate }, row.category?.name?.takeIf { it != row.tx.name }).joinToString(" · "),
                         color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                     )
                     Text(

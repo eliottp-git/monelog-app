@@ -15,6 +15,7 @@ Kotlin + Jetpack Compose. Application id `com.monelog.app`.
 - **Calendar feed**: month chips, month balance, income/expense cards (tap to filter), records grouped by day with daily totals.
 - **Add/edit**: + opens a speed dial with your most-used categories, Expense and Income. Form: category, name, amount with calculator, currency chips, date, time, note, and repeat (daily, weekly, monthly, last day of the month; never, after N times or on a date).
 - **Recurring records**: occurrences up to today are saved as real records linked to their rule; future ones are shown from the rule. Edit or delete one occurrence or the rest of the series.
+- **Search**: keywords across name, note, category and amount, with filters for text (contains, starts with, ends with, exact), dates, amounts, type, category and currency. Every search is one plain query that can also be written as JSON; see `docs/search.md`.
 - **Analytics**: period, category and currency filters; totals, savings, expense-to-income ratio and insights; charts by month or day, by category, and by month and category.
 - **Categories**: expense/income lists, add, rename, icon, colour, reorder, delete when unused. A fresh install starts with a set of common categories.
 - **Currencies**: a main currency and up to a few secondary ones shown under every record, each converted at **that record's day's rate** from the free fawazahmed0 currency-api, cached per day.

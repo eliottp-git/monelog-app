@@ -53,6 +53,7 @@ class Repository(
     }
     fun earliest() = db.transactions().observeEarliest()
     fun latest() = db.transactions().observeLatest()
+    val usedCurrencies: Flow<List<String>> = db.transactions().observeCurrencies()
     val pendingCount: Flow<Int> = db.outbox().observeCount()
 
     /** Saved records as CSV (all, or between two dates inclusive), in the format the importer reads. */
