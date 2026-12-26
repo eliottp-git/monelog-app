@@ -129,6 +129,8 @@ data class Report(
     val hasUncategorized: Boolean,
     val missingRates: Boolean,
 ) {
+    /** The step that shows this period best over time: about 30 points or fewer. */
+    val defaultGrain get() = when { daily -> Grain.Day; ChronoUnit.DAYS.between(from, to) <= 100 -> Grain.Week; else -> Grain.Month }
     val savings get() = currencies.associateWith { (income.total[it] ?: 0.0) - (expenses.total[it] ?: 0.0) }
     val ratio: Double? get() = (income.total[display] ?: 0.0).takeIf { it > 0 }?.let { (expenses.total[display] ?: 0.0) / it }
 }

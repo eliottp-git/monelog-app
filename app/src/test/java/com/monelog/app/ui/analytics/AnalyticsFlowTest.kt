@@ -169,6 +169,7 @@ class AnalyticsFlowTest {
         captions.assertCountEquals(2)
         captions[0].performScrollTo().performClick()
         captions.assertAll(isOff())
+        ui.onNodeWithText("Month").assertIsSelected()
         ui.onNodeWithText("Week").performScrollTo().performClick()
         ui.onNodeWithText("Week").assertIsSelected()
         captions[1].performScrollTo()
@@ -176,6 +177,13 @@ class AnalyticsFlowTest {
         ui.onNode(hasText("Month") and hasAnySibling(hasText("Week"))).performClick()
         ui.onNodeWithText("Week").assertIsNotSelected()
         shot("six-month")
+        // Income is a few payments far apart: the daily view has to show all of them.
+        ui.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Income") and isSelectable())
+        ui.onNode(hasText("Income") and isSelectable()).performClick()
+        waitFor("Income Over Time By Category")
+        ui.onNodeWithText("Day").performScrollTo().performClick()
+        ui.onAllNodes(hasText("Pay") and isToggleable())[1].performScrollTo()
+        shot("income-day")
     }
 }
 

@@ -98,6 +98,19 @@ class ReportTest {
         assertEquals(listOf("Nov '25", "Dec", "Jan '26", "Feb", "Mar"), r.expenses.series[Grain.Month]!!.map { it.label })
     }
 
+    @Test fun theStepSuitsTheLengthOfThePeriod() {
+        assertEquals(Grain.Day, report().defaultGrain)
+        assertEquals(Grain.Week, report(from = LocalDate.of(2026, 1, 1)).defaultGrain)
+        assertEquals(Grain.Month, report(from = LocalDate.of(2025, 4, 1)).defaultGrain)
+    }
+
+    @Test fun aTouchFindsALonePaymentNearby() {
+        val s = listOf(Series(androidx.compose.ui.graphics.Color.Red, List(365) { if (it == 100) 5.0 else 0.0 }))
+        assertEquals(100, nearestWithData(s, 93, 10))
+        assertEquals(100, nearestWithData(s, 105, 10))
+        assertEquals(50, nearestWithData(s, 50, 10))
+    }
+
     @Test fun switchingBetweenMonthAndYearStaysAroundTheMonthLookedAt() {
         val f = Filters(period = Period.Month(YearMonth.of(2025, 10))).withPeriod(Period.LastMonths(3))
         assertEquals(YearMonth.of(2025, 10), f.anchor)

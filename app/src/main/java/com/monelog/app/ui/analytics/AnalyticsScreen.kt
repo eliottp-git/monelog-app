@@ -658,15 +658,16 @@ private fun ByTimeAndCategory(r: Report, sd: Side, word: String, hidden: Set<Str
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TimeSeries(r: Report, sd: Side, word: String, hidden: Set<String>, onHidden: (Set<String>) -> Unit) {
-    var chosen by rememberSaveable { mutableStateOf(Grain.Day) }
+    // Until a step is chosen, one that suits the length of the period.
+    var chosen by rememberSaveable { mutableStateOf<Grain?>(null) }
     // One point is not a series: a single month has no "by month".
     fun usable(g: Grain) = g == Grain.Day || (sd.series[g]?.size ?: 0) > 1
-    val grain = if (usable(chosen)) chosen else Grain.Day
+    val grain = (chosen ?: r.defaultGrain).takeIf(::usable) ?: Grain.Day
     var sel by remember(r.from, r.to, grain) { mutableStateOf<Int?>(null) }
     val d = r.display
     val points = sd.series[grain].orEmpty()
     Card {
-        SectionTitle("$word Over Time By Category", if (sd.byCategory.isEmpty()) null else if (r.daily || grain == Grain.Month) "Tap the chart for the amounts" else "Tap the chart for the amounts, swipe it for earlier dates")
+        SectionTitle("$word Over Time By Category", if (sd.byCategory.isEmpty()) null else "Tap or drag along the chart for the amounts")
         if (sd.byCategory.isEmpty()) { Text("Nothing in this period.", color = Muted); return@Card }
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
             Grain.entries.forEachIndexed { i, g ->
@@ -675,8 +676,7 @@ private fun TimeSeries(r: Report, sd: Side, word: String, hidden: Set<String>, o
             }
         }
         val lines = remember(sd, grain, hidden) { series(sd, points, hidden) }
-        LineChart(points.map { it.label }, lines, Triple(r.from, r.to, grain), sel, { sel = it }, { Money.compact(it, d) },
-            minStep = when (grain) { Grain.Day -> 9.dp; Grain.Week -> 16.dp; Grain.Month -> 24.dp })
+        LineChart(points.map { it.label }, lines, Triple(r.from, r.to, grain), sel, { sel = it }, { Money.compact(it, d) })
         sel?.let { points.getOrNull(it) }?.let { BucketDetail(it, grain, sd, hidden, d) }
         Captions(sd, hidden, onHidden)
     }

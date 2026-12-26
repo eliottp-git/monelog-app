@@ -5,20 +5,15 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.rememberScrollableState
-import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -39,8 +34,8 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -81,15 +76,17 @@ class Morph {
     private var to by mutableStateOf(emptyList<Double>())
     private val progress = Animatable(1f)
 
-    fun at(i: Int): Double {
-        val b = to.getOrElse(i) { 0.0 }
-        val a = from.getOrElse(i) { b }
-        return a + (b - a) * progress.value
+    fun at(i: Int): Double = now()(i)
+
+    /** Every value as of this frame, for reading many of them. */
+    fun now(): (Int) -> Double {
+        val a = from; val b = to; val p = progress.value
+        return { i -> val end = b.getOrElse(i) { 0.0 }; val start = a.getOrElse(i) { end }; start + (end - start) * p }
     }
 
     suspend fun moveTo(values: List<Double>, rise: Boolean) {
         val start = when {
-            to.size == values.size -> values.indices.map(::at)
+            to.size == values.size -> values.indices.map(now())
             rise -> values.map { 0.0 }
             else -> values
         }
@@ -208,9 +205,16 @@ fun BarChart(
 }
 
 /**
- * A line per series over time. When the points would be too close together the plot scrolls
- * sideways, starting at the latest. Tapping picks a point in time, tapping it again lets go.
- * [span] names the stretch of time shown; a new one draws the lines from left to right.
+ * The point to pick for a touch at [i]: the closest one with something in it within [reach] points,
+ * so a lone payment in a long period can be hit, or [i] itself.
+ */
+fun nearestWithData(series: List<Series>, i: Int, reach: Int): Int =
+    (0..reach).firstNotNullOfOrNull { d -> listOf(i - d, i + d).firstOrNull { k -> series.any { (it.values.getOrNull(k) ?: 0.0) > 0 } } } ?: i
+
+/**
+ * A line per series over time, always with the whole period in view. Tapping picks a point in time,
+ * tapping it again lets go, and dragging sideways moves along. [span] names the stretch of time
+ * shown; a new one draws the lines from left to right.
  */
 @Composable
 fun LineChart(
@@ -222,7 +226,6 @@ fun LineChart(
     axis: (Double) -> String,
     modifier: Modifier = Modifier,
     height: Dp = 220.dp,
-    minStep: Dp = 9.dp,
 ) {
     val tm = rememberTextMeasurer()
     val n = labels.size.coerceAtLeast(1)
@@ -233,67 +236,62 @@ fun LineChart(
     LaunchedEffect(span) { reveal.snapTo(0f); reveal.animateTo(1f, tween(900, easing = FastOutSlowInEasing)) }
     val current by rememberUpdatedState(selected)
     val pick by rememberUpdatedState(onSelect)
+    val shown by rememberUpdatedState(series)
 
-    BoxWithConstraints(modifier.fillMaxWidth().height(height)) {
-        val density = LocalDensity.current
-        val left = with(density) { AxisWidth.toPx() }
-        val plotW = (constraints.maxWidth - left).coerceAtLeast(1f)
-        val slot = max(plotW / n, with(density) { minStep.toPx() })
-        val maxScroll = (slot * n - plotW).coerceAtLeast(0f)
-        var scrolled by remember(span, maxScroll) { mutableFloatStateOf(maxScroll) }
-        val scroll = rememberScrollableState { delta ->
-            val before = scrolled
-            scrolled = (before - delta).coerceIn(0f, maxScroll)
-            before - scrolled
+    fun PointerInputScope.pointAt(px: Float): Int {
+        val left = AxisWidth.toPx()
+        val slot = (size.width - left) / n
+        val i = floor((px - left) / slot).toInt().coerceIn(0, n - 1)
+        return nearestWithData(shown, i, (12.dp.toPx() / slot).toInt())
+    }
+    Canvas(
+        modifier.fillMaxWidth().height(height)
+            .pointerInput(n) {
+                detectTapGestures { p -> pick(if (p.x < AxisWidth.toPx()) null else pointAt(p.x).takeIf { it != current }) }
+            }
+            .pointerInput(n) { detectHorizontalDragGestures { change, _ -> pick(pointAt(change.position.x)) } }
+    ) {
+        val left = AxisWidth.toPx()
+        val slot = (size.width - left) / n
+        val bottom = size.height - 18.dp.toPx()
+        val chartH = bottom - 8.dp.toPx()
+        axes(tm, top, bottom, chartH, axis)
+        val value = morph.now()
+        fun x(i: Int) = left + slot * i + slot / 2
+        fun y(v: Double) = bottom - (v / scale * chartH).toFloat()
+
+        val every = ceil(56.dp.toPx() / slot).toInt().coerceAtLeast(1)
+        labels.forEachIndexed { i, label ->
+            // Counted from the end, so the latest one always has its label.
+            if ((labels.lastIndex - i) % every == 0 && (selected == null || abs(i - selected) >= every) || i == selected) {
+                // The first and last labels stay inside the plot.
+                val w = tm.measure(label, TextStyle(fontSize = 10.sp)).size.width / 2f
+                tm.label(this, label, x(i).coerceIn(left + w, max(left + w, size.width - w)), bottom + 4.dp.toPx(), if (i == selected) Color.White else Muted)
+            }
         }
-        Canvas(
-            Modifier.fillMaxSize().scrollable(scroll, Orientation.Horizontal, enabled = maxScroll > 0f)
-                .pointerInput(n, slot, maxScroll) {
-                    detectTapGestures { p ->
-                        val i = floor((p.x - left + scrolled) / slot).toInt()
-                        pick(if (p.x >= left && i in 0 until n && i != current) i else null)
-                    }
+        if (selected != null) drawLine(Color.White.copy(alpha = 0.4f), Offset(x(selected), 8.dp.toPx()), Offset(x(selected), bottom), 1.dp.toPx())
+        clipRect(left = left, right = left + (size.width - left) * reveal.value) {
+            // Biggest category last, so it is drawn on top.
+            for (s in series.indices.reversed()) {
+                val path = Path()
+                var drawing = false
+                for (i in 0 until n - 1) {
+                    val a = value(s * n + i)
+                    val b = value(s * n + i + 1)
+                    // Stretches with nothing in them are left out: they would pile up on the axis.
+                    if (a <= 0.0 && b <= 0.0) { drawing = false; continue }
+                    if (!drawing) path.moveTo(x(i), y(a))
+                    path.lineTo(x(i + 1), y(b))
+                    drawing = true
                 }
-        ) {
-            val bottom = size.height - 18.dp.toPx()
-            val chartH = bottom - 8.dp.toPx()
-            axes(tm, top, bottom, chartH, axis)
-            fun x(i: Int) = left + slot * i + slot / 2 - scrolled
-            fun y(s: Int, i: Int) = bottom - (morph.at(s * n + i) / scale * chartH).toFloat()
-            val first = floor(scrolled / slot).toInt().coerceIn(0, n - 1)
-            val last = ceil((scrolled + plotW) / slot).toInt().coerceIn(first, n - 1)
-            clipRect(left = left, right = size.width) {
-                val every = ceil(44.dp.toPx() / slot).toInt().coerceAtLeast(1)
-                for (i in (first - every).coerceAtLeast(0)..(last + every).coerceAtMost(labels.lastIndex)) {
-                    // Counted from the end, so the latest one always has its label.
-                    if ((labels.lastIndex - i) % every == 0 && (selected == null || abs(i - selected) >= every) || i == selected) {
-                        val w = tm.measure(labels[i], TextStyle(fontSize = 10.sp)).size.width / 2f
-                        // The first and last labels stay inside the plot.
-                        val start = left - scrolled + w
-                        val cx = x(i).coerceIn(start, max(start, left + slot * n - scrolled - w))
-                        tm.label(this, labels[i], cx, bottom + 4.dp.toPx(), if (i == selected) Color.White else Muted)
-                    }
-                }
-                if (selected != null) drawLine(Color.White.copy(alpha = 0.4f), Offset(x(selected), 8.dp.toPx()), Offset(x(selected), bottom), 1.dp.toPx())
-                clipRect(left = left, right = left + plotW * reveal.value) {
-                    // Biggest category last, so it is drawn on top.
-                    for (s in series.indices.reversed()) {
-                        val path = Path()
-                        var drawing = false
-                        for (i in (first - 1).coerceAtLeast(0) until (last + 1).coerceAtMost(n - 1)) {
-                            // Stretches with nothing spent are left out: they would pile up on the axis.
-                            if (morph.at(s * n + i) <= 0.0 && morph.at(s * n + i + 1) <= 0.0) { drawing = false; continue }
-                            if (!drawing) path.moveTo(x(i), y(s, i))
-                            path.lineTo(x(i + 1), y(s, i + 1))
-                            drawing = true
-                        }
-                        drawPath(path, series[s].color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-                        for (i in first..last) {
-                            val lone = n == 1 || slot >= 14.dp.toPx()
-                            if ((lone || i == selected) && morph.at(s * n + i) > 0.0)
-                                drawCircle(series[s].color, (if (i == selected) 4.5.dp else 3.dp).toPx(), Offset(x(i), y(s, i)))
-                        }
-                    }
+                drawPath(path, series[s].color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                val dots = n == 1 || slot >= 14.dp.toPx()
+                for (i in 0 until n) {
+                    val v = value(s * n + i)
+                    // Between two empty points a value is a hairline spike, so it gets a dot to be seen.
+                    val lone = (i == 0 || value(s * n + i - 1) <= 0.0) && (i == n - 1 || value(s * n + i + 1) <= 0.0)
+                    if (v > 0.0 && (dots || lone || i == selected))
+                        drawCircle(series[s].color, (if (i == selected) 4.5.dp else if (dots) 3.dp else 2.dp).toPx(), Offset(x(i), y(v)))
                 }
             }
         }
