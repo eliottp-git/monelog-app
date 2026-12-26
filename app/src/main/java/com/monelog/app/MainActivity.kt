@@ -110,7 +110,7 @@ class MainActivity : ComponentActivity() {
                             @Suppress("UNCHECKED_CAST")
                             override fun <T : ViewModel> create(modelClass: Class<T>): T = AnalyticsViewModel(services.repo, services.fx, services.prefs, initial) as T
                         })
-                        AnalyticsScreen(avm, onBack = { nav.popBackStack() })
+                        AnalyticsScreen(avm, onBack = { nav.popBackStack() }, onOpen = { nav.navigate("details/$it") })
                     }
                     composable("search") {
                         val svm: SearchViewModel = viewModel(factory = object : ViewModelProvider.Factory {

@@ -120,10 +120,18 @@ class AnalyticsFlowTest {
         ui.onNodeWithText(chip(month)).assertExists()
         ui.onNodeWithText("Income").assertDoesNotExist()
         shot("travel")
+        // The four records behind it; opening one and coming back keeps the filter.
+        waitFor("4 in this period")
+        ui.onAllNodesWithText("Travel item").assertCountEquals(4).onFirst().performScrollTo().performClick()
+        ui.waitUntilDoesNotExist(hasText("4 in this period", substring = true), 10_000)
+        activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        waitFor("4 in this period")
+        waitFor("Only Travel")
         ui.onNodeWithText("Clear Filter").performClick()
         waitFor("All Categories")
         ui.waitUntilDoesNotExist(hasText("Clear Filter"), 10_000)
         waitFor("Savings")
+        ui.onNodeWithText("Travel item").assertDoesNotExist()
     }
 
     @Test fun aSliceCanBeExcludedAndTheSheetStartsWithEverythingSelected() {

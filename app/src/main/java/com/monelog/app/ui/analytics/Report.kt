@@ -98,6 +98,8 @@ data class Side(
     /** The period up to the last day that counts, at every step size. */
     val series: Map<Grain, List<Bucket>>,
     val largest: Item?,
+    /** Newest first. */
+    val records: List<Item>,
 )
 
 /** Records dated after today that match the filters, whether they are counted or not. */
@@ -190,6 +192,7 @@ fun buildReport(
             buckets(list, from, to, if (daily) Grain.Day else Grain.Month, display),
             Grain.entries.associateWith { buckets(list, from, lastDay, it, display) },
             list.maxByOrNull { it.amounts[display] ?: 0.0 },
+            list.sortedByDescending { it.tx.from },
         )
     }
 

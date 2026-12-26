@@ -58,7 +58,7 @@ private val OnCard = Color(0xFFF2F2F7)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AnalyticsScreen(vm: AnalyticsViewModel, onBack: () -> Unit) {
+fun AnalyticsScreen(vm: AnalyticsViewModel, onBack: () -> Unit, onOpen: (id: String) -> Unit) {
     val report by vm.report.collectAsStateWithLifecycle()
     val f by vm.filters.collectAsStateWithLifecycle()
     val cats by vm.categories.collectAsStateWithLifecycle()
@@ -127,6 +127,7 @@ fun AnalyticsScreen(vm: AnalyticsViewModel, onBack: () -> Unit) {
                         val color = if (income) IncomeGreen else ExpenseRed
                         Insights(r, sd, income)
                         ByTime(r, sd, word, color)
+                        if (filtered) RecordsCard(r, sd, onOpen)
                         ByCategory(r, sd, word, filtered, onOnly = { vm.setCategories(CategoryFilter.only(it)) },
                             onExclude = { vm.setCategories(f.categories.without(it)) }, onClear = { vm.setCategories(CategoryFilter.All) })
                         ByTimeAndCategory(r, sd, word, hidden, vm::setHidden)
@@ -371,14 +372,14 @@ private fun CurrencySheet(r: Report?, f: Filters, onDismiss: () -> Unit, onApply
 // ---------- Cards ----------
 
 @Composable
-private fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+internal fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Surface(modifier.fillMaxWidth().padding(horizontal = 12.dp), shape = RoundedCornerShape(22.dp), color = Surface1, contentColor = OnCard) {
         Column(Modifier.padding(16.dp).animateContentSize(), content = content)
     }
 }
 
 @Composable
-private fun CatIcon(icon: String?, color: Int, size: Int = 34) {
+internal fun CatIcon(icon: String?, color: Int, size: Int = 34) {
     Box(Modifier.size(size.dp).clip(RoundedCornerShape(10.dp)).background(Color(color).copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
         Icon(CategoryIcons.get(icon), null, tint = Color(color), modifier = Modifier.size((size * 0.6).dp))
     }
@@ -487,7 +488,7 @@ private fun Insights(r: Report, sd: Side, income: Boolean) {
 }
 
 @Composable
-private fun SectionTitle(title: String, sub: String? = null) {
+internal fun SectionTitle(title: String, sub: String? = null) {
     Text(title, fontWeight = FontWeight.Bold, fontSize = 17.sp)
     if (sub != null) Text(sub, color = Muted, fontSize = 12.sp)
     Spacer(Modifier.height(10.dp))
