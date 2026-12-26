@@ -73,7 +73,9 @@ fun CalendarScreen(
     services: Services,
     vm: CalendarViewModel,
     onOpenSettings: () -> Unit,
-    onOpenAnalytics: () -> Unit,
+    onOpenAnalytics: (YearMonth) -> Unit,
+    /** A tap on a record's category icon. */
+    onOpenCategory: (Row) -> Unit,
     onOpenSearch: () -> Unit,
     onAdd: (isIncome: Boolean, categoryId: String?) -> Unit,
     onOpen: (id: String) -> Unit,
@@ -155,7 +157,7 @@ fun CalendarScreen(
                 Box(Modifier.onSizeChanged { headerHeight = it.height }) { Header(
                     state = state, months = months, selected = selected,
                     chipState = chipState, chipsPlacedFor = chipsPlacedFor,
-                    onSelect = { vm.month.value = it }, onOpenSettings = onOpenSettings, onOpenAnalytics = onOpenAnalytics, onOpenSearch = onOpenSearch,
+                    onSelect = { vm.month.value = it }, onOpenSettings = onOpenSettings, onOpenAnalytics = { onOpenAnalytics(selected) }, onOpenSearch = onOpenSearch,
                     filter = filter, onFilter = { f -> filter = if (filter == f) null else f },
                 ) }
             }
@@ -173,7 +175,7 @@ fun CalendarScreen(
             days.forEach { day ->
                 item(key = "d" + day.date) { DayHeader(day, state.mainCurrency) }
                 items(day.rows, key = { it.tx.id }) { row ->
-                    TransactionRow(row, onClick = { onOpen(row.tx.id) })
+                    TransactionRow(row, onCategory = { onOpenCategory(row) }, onClick = { onOpen(row.tx.id) })
                 }
             }
         }
@@ -384,16 +386,17 @@ private fun DayHeader(day: DayGroup, main: String) {
     }
 }
 
-/** [showDate] is for lists that are not grouped by day. */
+/** [showDate] is for lists that are not grouped by day. [onCategory] makes the icon a button of its own. */
 @Composable
-fun TransactionRow(row: Row, showDate: Boolean = false, onClick: () -> Unit) {
+fun TransactionRow(row: Row, showDate: Boolean = false, onCategory: (() -> Unit)? = null, onClick: () -> Unit) {
     val catColor = row.category?.let { Color(it.color) } ?: Muted
     Surface(
         onClick = onClick, shape = RoundedCornerShape(22.dp), color = Surface1,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(catColor.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(catColor.copy(alpha = 0.16f))
+                .then(if (onCategory == null) Modifier else Modifier.clickable(onClickLabel = "Show ${row.category?.name ?: "No Category"} in analytics", onClick = onCategory)), contentAlignment = Alignment.Center) {
                 Icon(CategoryIcons.get(row.category?.icon), null, tint = catColor, modifier = Modifier.size(24.dp))
             }
             Spacer(Modifier.width(12.dp))

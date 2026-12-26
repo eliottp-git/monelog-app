@@ -1,11 +1,16 @@
 package com.monelog.app
 
+import android.net.Uri
 import android.os.Bundle
 import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -17,6 +22,10 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.monelog.app.ui.analytics.AnalyticsScreen
 import com.monelog.app.ui.analytics.AnalyticsViewModel
+import com.monelog.app.ui.analytics.CategoryFilter
+import com.monelog.app.ui.analytics.Filters
+import com.monelog.app.ui.analytics.NO_CATEGORY
+import com.monelog.app.ui.analytics.Period
 import com.monelog.app.ui.calendar.CalendarScreen
 import com.monelog.app.ui.calendar.CalendarViewModel
 import com.monelog.app.ui.categories.CategoriesScreen
@@ -28,6 +37,8 @@ import com.monelog.app.ui.search.SearchViewModel
 import com.monelog.app.ui.settings.SettingsScreen
 import com.monelog.app.ui.theme.Bg
 import com.monelog.app.ui.theme.MonelogTheme
+import java.time.LocalDate
+import java.time.YearMonth
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,7 +60,12 @@ class MainActivity : ComponentActivity() {
                         CalendarScreen(
                             services, vm,
                             onOpenSettings = { nav.navigate("settings") },
-                            onOpenAnalytics = { nav.navigate("analytics") },
+                            onOpenAnalytics = { nav.navigate("analytics?month=$it") { launchSingleTop = true } },
+                            onOpenCategory = { row ->
+                                // A record that is still to come would be missing if only past ones counted.
+                                nav.navigate("analytics?month=${YearMonth.from(row.date)}&category=${Uri.encode(row.category?.id ?: NO_CATEGORY)}" +
+                                    "&upcoming=${row.date.isAfter(LocalDate.now())}") { launchSingleTop = true }
+                            },
                             onOpenSearch = { nav.navigate("search") },
                             onAdd = { income, cat -> nav.navigate("edit?income=$income" + (cat?.let { "&category=$it" } ?: "")) },
                             onOpen = { nav.navigate("details/$it") },
@@ -75,12 +91,26 @@ class MainActivity : ComponentActivity() {
                         val id = e.arguments?.getString("id")!!
                         DetailsScreen(services, id, onBack = { nav.popBackStack() }, onEdit = { nav.navigate("edit?id=$id") })
                     }
-                    composable("analytics") {
+                    composable(
+                        "analytics?month={month}&category={category}&upcoming={upcoming}",
+                        arguments = listOf(
+                            navArgument("month") { type = NavType.StringType; nullable = true; defaultValue = null },
+                            navArgument("category") { type = NavType.StringType; nullable = true; defaultValue = null },
+                            navArgument("upcoming") { type = NavType.BoolType; defaultValue = false },
+                        ),
+                        enterTransition = { slideInVertically { it / 8 } + fadeIn() },
+                        popExitTransition = { slideOutVertically { it / 8 } + fadeOut() },
+                    ) { e ->
+                        val initial = Filters(
+                            period = Period.Month(e.arguments?.getString("month")?.let(YearMonth::parse) ?: YearMonth.now()),
+                            categories = e.arguments?.getString("category")?.let(CategoryFilter::only) ?: CategoryFilter.All,
+                            includeUpcoming = e.arguments?.getBoolean("upcoming") ?: false,
+                        )
                         val avm: AnalyticsViewModel = viewModel(factory = object : ViewModelProvider.Factory {
                             @Suppress("UNCHECKED_CAST")
-                            override fun <T : ViewModel> create(modelClass: Class<T>): T = AnalyticsViewModel(services) as T
+                            override fun <T : ViewModel> create(modelClass: Class<T>): T = AnalyticsViewModel(services.repo, services.fx, services.prefs, initial) as T
                         })
-                        AnalyticsScreen(avm, onBack = { nav.popBackStack() })
+                        AnalyticsScreen(avm, onBack = { nav.popBackStack() }, onOpen = { nav.navigate("details/$it") })
                     }
                     composable("search") {
                         val svm: SearchViewModel = viewModel(factory = object : ViewModelProvider.Factory {

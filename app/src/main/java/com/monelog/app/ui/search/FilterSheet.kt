@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.sp
 import com.monelog.app.data.CategoryEntity
 import com.monelog.app.search.*
 import com.monelog.app.ui.DateRangeDialog
-import com.monelog.app.ui.analytics.CategorySheet
+import com.monelog.app.ui.analytics.CategoryCheckRow
 import com.monelog.app.ui.theme.*
 import java.time.LocalDate
 import java.time.YearMonth
@@ -217,4 +217,30 @@ private fun Amounts(q: TransactionQuery, vm: SearchViewModel, currencies: List<S
         vm.update { it.copy(amountCurrency = c) }
     }
     if (q.amountCurrency != null) Text("Other currencies are converted at each record's own day's rate.", color = Muted, fontSize = 12.sp)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CategorySheet(cats: List<CategoryEntity>, chosen: Set<String>, onDismiss: () -> Unit, onApply: (Set<String>) -> Unit) {
+    var sel by remember { mutableStateOf(chosen) }
+    ModalBottomSheet(onDismissRequest = { onApply(sel); onDismiss() }, containerColor = Surface1, contentColor = Color(0xFFF2F2F7)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Categories", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            Button(onClick = { onApply(sel); onDismiss() }) { Text("Done") }
+        }
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            listOf(false to "Expenses", true to "Income").forEach { (inc, title) ->
+                val group = cats.filter { it.isIncome == inc }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, color = Muted, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { sel = if (group.all { it.id in sel }) sel - group.map { it.id }.toSet() else sel + group.map { it.id } }) {
+                        Text(if (group.isNotEmpty() && group.all { it.id in sel }) "Clear" else "Select All")
+                    }
+                }
+                group.forEach { c ->
+                    CategoryCheckRow(c.name, c.icon, c.color, c.id in sel) { sel = if (c.id in sel) sel - c.id else sel + c.id }
+                }
+            }
+        }
+    }
 }

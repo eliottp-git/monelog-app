@@ -20,7 +20,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
-class MonelogApp : Application() {
+open class MonelogApp : Application() {
     lateinit var services: Services
     override fun onCreate() {
         super.onCreate()
