@@ -44,6 +44,7 @@ fun SettingsScreen(services: Services, onBack: () -> Unit, onCategories: () -> U
     val context = LocalContext.current
     val main by services.prefs.mainCurrency.collectAsStateWithLifecycle()
     val shown by services.prefs.shownCurrencies.collectAsStateWithLifecycle()
+    val used by services.repo.usedCurrencies.collectAsStateWithLifecycle(emptyList())
     val status by services.prefs.syncStatus.collectAsStateWithLifecycle()
     val pending by services.repo.pendingCount.collectAsStateWithLifecycle(0)
     val rateDays by services.db.fx().observeDates().collectAsStateWithLifecycle(emptyList())
@@ -142,7 +143,9 @@ fun SettingsScreen(services: Services, onBack: () -> Unit, onCategories: () -> U
                 }
                 Text("Show under each record", modifier = Modifier.padding(top = 8.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    (listOf("USD", "EUR", "GBP", "JPY") + Money.common).distinct().take(14).forEach { c ->
+                    // Every currency, the ones records were entered in first.
+                    val (mine, rest) = (Money.common + used + shown).distinct().partition { it in used }
+                    (mine + rest).forEach { c ->
                         val on = c in shown
                         FilterChip(selected = on, onClick = {
                             services.prefs.setShownCurrencies(if (on) shown - c else shown + c)
