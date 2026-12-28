@@ -20,12 +20,15 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.monelog.app.search.TransactionQuery
 import com.monelog.app.ui.analytics.AnalyticsScreen
 import com.monelog.app.ui.analytics.AnalyticsViewModel
 import com.monelog.app.ui.analytics.CategoryFilter
 import com.monelog.app.ui.analytics.Filters
 import com.monelog.app.ui.analytics.NO_CATEGORY
 import com.monelog.app.ui.analytics.Period
+import com.monelog.app.ui.analytics.analyticsFilters
+import com.monelog.app.ui.analytics.opensOnIncome
 import com.monelog.app.ui.assistant.AssistantSettingsScreen
 import com.monelog.app.ui.assistant.ChatScreen
 import com.monelog.app.ui.calendar.CalendarScreen
@@ -95,16 +98,19 @@ class MainActivity : ComponentActivity() {
                         DetailsScreen(services, id, onBack = { nav.popBackStack() }, onEdit = { nav.navigate("edit?id=$id") })
                     }
                     composable(
-                        "analytics?month={month}&category={category}&upcoming={upcoming}",
+                        "analytics?month={month}&category={category}&upcoming={upcoming}&query={query}",
                         arguments = listOf(
                             navArgument("month") { type = NavType.StringType; nullable = true; defaultValue = null },
                             navArgument("category") { type = NavType.StringType; nullable = true; defaultValue = null },
                             navArgument("upcoming") { type = NavType.BoolType; defaultValue = false },
+                            // A TransactionQuery as JSON, instead of the others.
+                            navArgument("query") { type = NavType.StringType; nullable = true; defaultValue = null },
                         ),
                         enterTransition = { slideInVertically { it / 8 } + fadeIn() },
                         popExitTransition = { slideOutVertically { it / 8 } + fadeOut() },
                     ) { e ->
-                        val initial = Filters(
+                        val query = e.arguments?.getString("query")?.let(TransactionQuery::fromJson)
+                        val initial = query?.let { analyticsFilters(it, LocalDate.now()) } ?: Filters(
                             period = Period.Month(e.arguments?.getString("month")?.let(YearMonth::parse) ?: YearMonth.now()),
                             categories = e.arguments?.getString("category")?.let(CategoryFilter::only) ?: CategoryFilter.All,
                             includeUpcoming = e.arguments?.getBoolean("upcoming") ?: false,
@@ -113,7 +119,7 @@ class MainActivity : ComponentActivity() {
                             @Suppress("UNCHECKED_CAST")
                             override fun <T : ViewModel> create(modelClass: Class<T>): T = AnalyticsViewModel(services.repo, services.fx, services.prefs, initial) as T
                         })
-                        AnalyticsScreen(avm, onBack = { nav.popBackStack() }, onOpen = { nav.navigate("details/$it") })
+                        AnalyticsScreen(avm, startIncome = query?.opensOnIncome ?: false, onBack = { nav.popBackStack() }, onOpen = { nav.navigate("details/$it") })
                     }
                     composable("search") {
                         val svm: SearchViewModel = viewModel(factory = object : ViewModelProvider.Factory {
@@ -126,7 +132,8 @@ class MainActivity : ComponentActivity() {
                         SettingsScreen(services, onBack = { nav.popBackStack() }, onCategories = { nav.navigate("categories") }, onAssistant = { nav.navigate("assistant-settings") })
                     }
                     composable("assistant") {
-                        ChatScreen(services, onBack = { nav.popBackStack() }, onSetup = { nav.navigate("assistant-settings") { launchSingleTop = true } })
+                        ChatScreen(services, onBack = { nav.popBackStack() }, onSetup = { nav.navigate("assistant-settings") { launchSingleTop = true } },
+                            onOpen = { nav.navigate("details/$it") }, onAnalytics = { nav.navigate("analytics?query=${Uri.encode(it.toJson())}") })
                     }
                     composable("assistant-settings") { AssistantSettingsScreen(services, onBack = { nav.popBackStack() }) }
                     composable("categories") {

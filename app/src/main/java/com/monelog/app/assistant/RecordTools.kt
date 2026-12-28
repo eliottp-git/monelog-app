@@ -6,13 +6,20 @@ import com.monelog.app.data.Repository
 import com.monelog.app.fx.FxRepository
 import com.monelog.app.search.InvalidQueryException
 import com.monelog.app.search.LocalDateSerializer
+import com.monelog.app.search.MatchRules
 import com.monelog.app.search.RecordType
 import com.monelog.app.search.SearchRecord
 import com.monelog.app.search.SearchResult
 import com.monelog.app.search.SearchService
+import com.monelog.app.search.SortOrder
+import com.monelog.app.search.TextField
 import com.monelog.app.search.TextFold
+import com.monelog.app.search.TextOp
+import com.monelog.app.search.TextRule
 import com.monelog.app.search.TransactionQuery
 import com.monelog.app.search.TransactionSearch
+import com.monelog.app.ui.analytics.Grain
+import com.monelog.app.ui.analytics.analyticsFilters
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -24,6 +31,7 @@ import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -32,6 +40,14 @@ import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import kotlin.math.abs
+
+/** Something shown under an answer. It keeps the question and not the figures, so it follows later changes to the records. */
+sealed interface AnswerCard {
+    data class Records(val title: String, val query: TransactionQuery) : AnswerCard
+    data class Chart(val title: String, val query: TransactionQuery, val grain: Grain, val byCategory: Boolean) : AnswerCard
+    /** A button that opens Analytics with the same filters. */
+    data class Analytics(val query: TransactionQuery) : AnswerCard
+}
 
 /** What the tools read. Nothing here can change a record. */
 interface RecordSource {
@@ -59,17 +75,23 @@ private class ToolInputException(message: String) : Exception(message)
 class RecordTools(val definitions: List<ToolDefinition>, private val source: RecordSource) {
     private val byName = definitions.associateBy { it.name }
 
+    /** What a tool sends back to the model, and what it puts on the screen for the user. */
+    class Outcome(val result: JsonObject, val card: AnswerCard? = null)
+
     /** Runs [name] with [arguments], a JSON object as text. A mistake comes back as {"error": …} for the model to correct. */
-    suspend fun run(name: String, arguments: String): JsonObject = try {
+    suspend fun run(name: String, arguments: String): Outcome = try {
         val definition = byName[name] ?: throw ToolInputException("There is no tool named $name. Tools: ${byName.keys.joinToString()}")
         val a = parse(definition, arguments)
         when (name) {
-            "list_categories" -> listCategories(a)
-            "search_records" -> searchRecords(a)
-            "get_totals" -> totals(a)
-            "get_breakdown" -> breakdown(a)
-            "compare_periods" -> compare(a)
-            "get_top_records" -> top(a)
+            "list_categories" -> Outcome(listCategories(a))
+            "search_records" -> Outcome(searchRecords(a))
+            "get_totals" -> Outcome(totals(a))
+            "get_breakdown" -> Outcome(breakdown(a))
+            "compare_periods" -> Outcome(compare(a))
+            "get_top_records" -> Outcome(top(a))
+            "show_records" -> showRecords(a)
+            "show_chart" -> showChart(a)
+            "show_analytics_button" -> showAnalyticsButton(a)
             else -> throw ToolInputException("$name is not available")
         }
     } catch (e: ToolInputException) {
@@ -78,7 +100,7 @@ class RecordTools(val definitions: List<ToolDefinition>, private val source: Rec
         error(e.message)
     }
 
-    private fun error(message: String?) = buildJsonObject { put("error", message ?: "That did not work") }
+    private fun error(message: String?) = Outcome(buildJsonObject { put("error", message ?: "That did not work") })
 
     @Serializable
     private data class Inputs(
@@ -88,20 +110,20 @@ class RecordTools(val definitions: List<ToolDefinition>, private val source: Rec
         @SerialName("compare_to") @Serializable(LocalDateSerializer::class) val compareTo: LocalDate? = null,
         val type: RecordType? = null,
         val categories: List<String> = emptyList(),
+        @SerialName("exclude_categories") val excludeCategories: List<String> = emptyList(),
         val keywords: String = "",
+        val text: List<String> = emptyList(),
         val currencies: List<String> = emptyList(),
         @SerialName("min_amount") val minAmount: Double? = null,
         @SerialName("max_amount") val maxAmount: Double? = null,
         @SerialName("include_upcoming") val includeUpcoming: Boolean = false,
-        val currency: String? = null,
-        val sort: Sort = Sort.NEWEST,
+        val sort: SortOrder = SortOrder.NEWEST,
         val limit: Int? = null,
         val offset: Int = 0,
         @SerialName("group_by") val groupBy: GroupBy? = null,
+        @SerialName("split_by_category") val splitByCategory: Boolean = false,
+        val title: String = "",
     )
-
-    @Serializable
-    private enum class Sort { @SerialName("newest") NEWEST, @SerialName("oldest") OLDEST }
 
     @Serializable
     private enum class GroupBy {
@@ -113,19 +135,20 @@ class RecordTools(val definitions: List<ToolDefinition>, private val source: Rec
         val given = try {
             Json.parseToJsonElement(arguments.ifBlank { "{}" }) as? JsonObject
         } catch (e: IllegalArgumentException) { null } ?: throw ToolInputException("The inputs must be one JSON object")
-        // Models often send null or "" for an input they mean to leave out.
+        // Models often send null or "" for an input they mean to leave out, and one text where a list belongs.
         val set = given.filterValues { it !is JsonNull && (it as? JsonPrimitive)?.contentOrNull != "" }
         val unknown = set.keys - definition.inputs
         if (unknown.isNotEmpty()) throw ToolInputException("${definition.name} has no input ${unknown.joinToString()}. Inputs: ${definition.inputs.joinToString()}")
+        val lists = definition.inputSchema.getValue("properties").jsonObject.filterValues { it.jsonObject["type"] == JsonPrimitive("array") }.keys
         val a = try {
-            Json.decodeFromJsonElement(Inputs.serializer(), JsonObject(set))
+            Json.decodeFromJsonElement(Inputs.serializer(), JsonObject(set.mapValues { (k, v) -> if (k in lists && v is JsonPrimitive) JsonArray(listOf(v)) else v }))
         } catch (e: IllegalArgumentException) { throw ToolInputException(e.message ?: "The inputs could not be read") }
         if (a.limit != null && a.limit !in 1..MAX_RECORDS) throw ToolInputException("limit must be from 1 to $MAX_RECORDS")
         return a
     }
 
     /** The records an input asks for, each with its amount in one currency. */
-    private inner class Found(val a: Inputs, val from: LocalDate?, val to: LocalDate?, val currency: String, val result: SearchResult) {
+    private inner class Found(val a: Inputs, val from: LocalDate?, val to: LocalDate?, val currency: String, val query: TransactionQuery, val result: SearchResult) {
         val today = source.today()
         private val amounts = result.records.associateWith { r ->
             source.converter.convert(r.tx.price, r.tx.currency, currency, r.date)
@@ -165,26 +188,33 @@ class RecordTools(val definitions: List<ToolDefinition>, private val source: Rec
     }
 
     private suspend fun find(a: Inputs, defaultType: RecordType, from: LocalDate? = a.from, to: LocalDate? = a.to): Found {
-        val currency = (a.currency ?: source.mainCurrency).uppercase()
-        val query = TransactionQuery(
+        val query = query(a, defaultType, from, to)
+        return Found(a, from, to, source.mainCurrency, query, source.search(query))
+    }
+
+    private suspend fun query(a: Inputs, defaultType: RecordType, from: LocalDate? = a.from, to: LocalDate? = a.to): TransactionQuery {
+        // Each text may be in the name or in the note.
+        val texts = a.text.filter { TextFold.fold(it).isNotEmpty() }
+        return TransactionQuery(
+            textRules = texts.flatMap { t -> listOf(TextField.NAME, TextField.NOTE).map { TextRule(it, TextOp.CONTAINS, t) } },
+            matchRules = if (texts.isEmpty()) MatchRules.ALL else MatchRules.ANY,
             keywords = a.keywords, from = from, to = to, type = a.type ?: defaultType,
             minAmount = a.minAmount, maxAmount = a.maxAmount,
-            amountCurrency = currency, categoryIds = categoryIds(a.categories), currencies = a.currencies.toSet(),
-            includeUpcoming = a.includeUpcoming,
-        )
-        query.requireValid()
-        return Found(a, from, to, currency, source.search(query))
+            amountCurrency = source.mainCurrency, categoryIds = categoryIds(a.categories), excludeCategoryIds = categoryIds(a.excludeCategories), currencies = a.currencies.toSet(),
+            includeUpcoming = a.includeUpcoming, sort = a.sort,
+        ).also { it.requireValid() }
     }
 
     private suspend fun categoryIds(names: List<String>): Set<String> {
         if (names.isEmpty()) return emptySet()
-        val all = source.categories().groupBy { TextFold.fold(it.name) }
+        val categories = source.categories()
+        val all = categories.groupBy { TextFold.fold(it.name) }
         return names.flatMap { n ->
             all[TextFold.fold(n)] ?: throw ToolInputException(
                 "There is no category named \"$n\". Categories: ${all.values.flatten().map { it.name }.distinct().joinToString()}. " +
                     "To look for a word in names and notes, use keywords."
             )
-        }.mapTo(HashSet()) { it.id }
+        }.flatMapTo(HashSet()) { c -> categories.filter { it.parentCategoryId == c.id }.map { it.id } + c.id }
     }
 
     private suspend fun listCategories(a: Inputs): JsonObject {
@@ -207,8 +237,7 @@ class RecordTools(val definitions: List<ToolDefinition>, private val source: Rec
 
     private suspend fun searchRecords(a: Inputs): JsonObject {
         val f = find(a, RecordType.ALL)
-        val order = compareBy<SearchRecord>({ it.tx.from }, { it.tx.name }, { it.tx.id })
-        val page = f.records.sortedWith(if (a.sort == Sort.NEWEST) order.reversed() else order).drop(a.offset.coerceAtLeast(0)).take(a.limit ?: 20)
+        val page = f.records.drop(a.offset.coerceAtLeast(0)).take(a.limit ?: 20)
         val (income, expenses) = f.records.partition { it.isIncome }
         return buildJsonObject {
             with(f) { scope() }
@@ -291,7 +320,7 @@ class RecordTools(val definitions: List<ToolDefinition>, private val source: Rec
                 steps.map { s -> Group(if (by == GroupBy.MONTH) s.toString().take(7) else s.toString(), byStart[s].orEmpty()) }
             }
         }
-        val shown = if (overTime) groups else groups.take(TOP_GROUPS)
+        val shown = if (overTime) groups else groups.take(a.limit ?: TOP_GROUPS)
         return buildJsonObject {
             with(f) { scope() }
             put("total", money(total))
@@ -362,6 +391,40 @@ class RecordTools(val definitions: List<ToolDefinition>, private val source: Rec
                 }
             }))
         }
+    }
+
+    private suspend fun showRecords(a: Inputs): Outcome {
+        val f = find(a, RecordType.ALL)
+        if (f.records.isEmpty()) return Outcome(buildJsonObject { put("shown", false); put("count", 0); with(f) { notes() } })
+        val (income, expenses) = f.records.partition { it.isIncome }
+        return Outcome(buildJsonObject {
+            put("shown", true)
+            with(f) { scope() }
+            put("count", f.records.size)
+            put("expenses", money(f.total(expenses)))
+            put("income", money(f.total(income)))
+            put("first_records", JsonArray(f.records.take(5).map { record(it, f) }))
+        }, AnswerCard.Records(a.title, f.query))
+    }
+
+    private suspend fun showChart(a: Inputs): Outcome {
+        val grain = when (a.groupBy) {
+            GroupBy.DAY -> Grain.Day; GroupBy.WEEK -> Grain.Week; GroupBy.MONTH -> Grain.Month
+            else -> throw ToolInputException("group_by must be day, week or month")
+        }
+        if (a.from == null) throw ToolInputException("from is required")
+        val figures = breakdown(a)
+        val points = (figures["groups"] as JsonArray).size
+        if (figures["count"] == JsonPrimitive(0)) return Outcome(JsonObject(mapOf("shown" to JsonPrimitive(false)) + figures))
+        if (points < 2) throw ToolInputException("That is a single point. Use smaller steps or a longer period, or answer without a chart.")
+        return Outcome(JsonObject(mapOf("shown" to JsonPrimitive(true)) + figures),
+            AnswerCard.Chart(a.title, query(a, RecordType.EXPENSE), grain, a.splitByCategory))
+    }
+
+    private suspend fun showAnalyticsButton(a: Inputs): Outcome {
+        val query = query(a, RecordType.EXPENSE)
+        analyticsFilters(query, source.today()) ?: throw ToolInputException("Give both from and to, or neither for all time")
+        return Outcome(buildJsonObject { put("shown", true) }, AnswerCard.Analytics(query))
     }
 
     private companion object {

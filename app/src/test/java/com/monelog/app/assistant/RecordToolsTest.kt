@@ -5,6 +5,9 @@ import com.monelog.app.data.TransactionEntity
 import com.monelog.app.search.SearchRecord
 import com.monelog.app.search.TransactionQuery
 import com.monelog.app.search.TransactionSearch
+import com.monelog.app.ui.analytics.CategoryFilter
+import com.monelog.app.ui.analytics.Period
+import com.monelog.app.ui.analytics.analyticsFilters
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -17,6 +20,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneOffset
 
 class RecordToolsTest {
@@ -62,15 +66,18 @@ class RecordToolsTest {
     private val definitions = ToolDefinitions.parse(File("src/main/assets/${ToolDefinitions.FILE}").readText())
     private val tools = RecordTools(definitions, source)
 
-    private fun run(tool: String, inputs: String = "{}") = runBlocking { tools.run(tool, inputs) }
+    private fun run(tool: String, inputs: String = "{}") = runBlocking { tools.run(tool, inputs).result }
+    private fun card(tool: String, inputs: String) = runBlocking { tools.run(tool, inputs).card }
     private fun JsonObject.text(key: String) = get(key)?.jsonPrimitive?.content
     private fun JsonObject.list(key: String) = getValue(key).jsonArray.map { it.jsonObject }
     private fun JsonObject.notes() = (get("notes") as? JsonArray).orEmpty().joinToString { it.jsonPrimitive.content }
 
     @Test fun everyToolIsDescribedAndRuns() {
-        assertEquals(listOf("list_categories", "search_records", "get_totals", "get_breakdown", "compare_periods", "get_top_records"), definitions.map { it.name })
+        assertEquals(listOf("list_categories", "search_records", "get_totals", "get_breakdown", "compare_periods", "get_top_records",
+            "show_records", "show_chart", "show_analytics_button"), definitions.map { it.name })
         val required = mapOf("get_breakdown" to """{"group_by":"month"}""",
-            "compare_periods" to """{"from":"2026-06-01","to":"2026-06-15","compare_from":"2026-05-01","compare_to":"2026-05-15"}""")
+            "compare_periods" to """{"from":"2026-06-01","to":"2026-06-15","compare_from":"2026-05-01","compare_to":"2026-05-15"}""",
+            "show_records" to """{"title":"T"}""", "show_chart" to """{"title":"T","from":"2026-04-01","group_by":"month"}""")
         definitions.forEach { d ->
             assertNull(d.name, run(d.name, required[d.name] ?: "{}")["error"])
             // Every input the model is told about has to be understood.
@@ -79,13 +86,13 @@ class RecordToolsTest {
                 val value = schema["enum"]?.jsonArray?.first()?.toString() ?: when (schema.text("type")) {
                     "integer", "number" -> "1"
                     "boolean" -> "true"
-                    "array" -> if (i == "categories") """["Food"]""" else """["THB"]"""
-                    else -> when (i) { "keywords" -> "\"latte\""; "currency" -> "\"USD\""; else -> "\"2026-06-01\"" }
+                    "array" -> when (i) { "categories" -> """["Food"]"""; "exclude_categories" -> """["Rent"]"""; "text" -> """["latte"]"""; else -> """["THB"]""" }
+                    else -> when (i) { "keywords" -> "\"latte\""; "title" -> "\"T\""; else -> "\"2026-06-01\"" }
                 }
                 val base = required[d.name]?.let { kotlinx.serialization.json.Json.parseToJsonElement(it).jsonObject }.orEmpty()
                 val inputs = JsonObject(base + (i to kotlinx.serialization.json.Json.parseToJsonElement(value)))
                 val error = run(d.name, inputs.toString()).text("error")
-                assertTrue("${d.name} $inputs: $error", error == null || "is after to" in error)
+                assertTrue("${d.name} $inputs: $error", error == null || listOf("is after to", "single point", "Give both", "must be day").any { it in error })
             }
         }
     }
@@ -99,7 +106,6 @@ class RecordToolsTest {
         assertEquals("52.67", r.text("average_expenses_per_day"))
         assertTrue(r.notes(), "not over yet" in r.notes() && "1 matching records dated after today" in r.notes() && "1 records have no known exchange rate" in r.notes())
         assertEquals("9790.00", run("get_totals", """{"from":"2026-06-01","to":"2026-07-31","include_upcoming":true}""").text("expenses"))
-        assertEquals("3.75", run("get_totals", """{"keywords":"latte","from":"2026-06-01","currency":"usd"}""").text("expenses"))
     }
 
     @Test fun categoriesGoByNameWithTheirSubcategories() {
@@ -149,6 +155,49 @@ class RecordToolsTest {
 
     @Test fun biggestRecordsCompareInOneCurrency() =
         assertEquals(listOf("Hotel meal", "latte"), run("get_top_records", """{"from":"2026-06-01","limit":2}""").list("records").map { it.text("name") })
+
+    @Test fun textLooksOnlyInNamesAndNotes() {
+        // Keywords also find the category and the amount; text does not.
+        assertEquals("1", run("search_records", """{"keywords":"9000","to":"2026-05-31"}""").text("count"))
+        assertEquals("0", run("search_records", """{"text":["9000"]}""").text("count"))
+        assertEquals("0", run("search_records", """{"text":["cafe"]}""").text("count"))
+        assertEquals("1", run("search_records", """{"text":["sam"]}""").text("count"))
+        assertEquals("3", run("search_records", """{"text":["LATTE","meal"]}""").text("count"))
+        assertEquals("2", run("search_records", """{"text":"latte"}""").text("count"))
+    }
+
+    @Test fun exclusionsAndTopGroups() {
+        val r = run("get_breakdown", """{"group_by":"category","from":"2026-05-01","to":"2026-05-31","limit":2}""")
+        assertEquals(listOf("Rent 9000.00", "Food 500.00"), r.list("groups").map { it.text("category") + " " + it.text("total") })
+        assertEquals("100.00", r.getValue("other_groups").jsonObject.text("total"))
+        // A category takes its subcategories along.
+        assertEquals(listOf("Rent"), run("get_breakdown", """{"group_by":"category","to":"2026-05-31","exclude_categories":["Food"]}""").list("groups").map { it.text("category") })
+    }
+
+    @Test fun listsAndChartsAreShownOnlyWhenThereIsSomethingToShow() {
+        val list = card("show_records", """{"title":"Coffee","categories":["Café"],"sort":"highest_amount"}""") as AnswerCard.Records
+        assertEquals("Coffee", list.title)
+        assertEquals(listOf("5", "1"), runBlocking { source.search(list.query) }.records.map { it.tx.id })
+        assertNull(card("show_records", """{"title":"None","text":["zzz"]}"""))
+        assertEquals("false", run("show_records", """{"title":"None","text":["zzz"]}""").text("shown"))
+        val chart = card("show_chart", """{"title":"Food","from":"2026-05-01","group_by":"month","categories":["Food"]}""") as AnswerCard.Chart
+        assertEquals(setOf("food", "coffee"), chart.query.categoryIds)
+        assertTrue("single point" in run("show_chart", """{"title":"x","from":"2026-06-01","group_by":"month"}""").text("error")!!)
+        assertNull(card("show_chart", """{"title":"x","from":"2026-05-01","group_by":"month","text":["zzz"]}"""))
+    }
+
+    @Test fun analyticsOpensOnTheSamePeriodAndCategories() {
+        fun filters(inputs: String) = analyticsFilters((card("show_analytics_button", inputs) as AnswerCard.Analytics).query, source.today())!!
+        assertEquals(Period.Month(YearMonth.of(2026, 5)), filters("""{"from":"2026-05-01","to":"2026-05-31"}""").period)
+        assertEquals(Period.Month(YearMonth.of(2026, 6)), filters("""{"from":"2026-06-01","to":"2026-06-15"}""").period)
+        assertEquals(Period.Year(2026), filters("""{"from":"2026-01-01","to":"2026-06-15"}""").period)
+        assertEquals(Period.LastMonths(12), filters("""{"from":"2025-07-01","to":"2026-06-15"}""").period)
+        assertEquals(Period.Custom(LocalDate.of(2026, 5, 1), LocalDate.of(2026, 5, 20)), filters("""{"from":"2026-05-01","to":"2026-05-20"}""").period)
+        assertEquals(Period.All, filters("{}").period)
+        assertEquals(CategoryFilter(setOf("food", "coffee"), only = true), filters("""{"categories":["Food"]}""").categories)
+        assertEquals(CategoryFilter(setOf("rent")), filters("""{"exclude_categories":["Rent"]}""").categories)
+        assertNull(analyticsFilters(TransactionQuery(keywords = "x"), source.today()))
+    }
 
     @Test fun mistakesComeBackAsErrorsAndBlanksAreIgnored() {
         assertTrue("no input colour" in run("get_totals", """{"colour":"red"}""").text("error")!!)

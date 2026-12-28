@@ -15,7 +15,7 @@ All sums are done by the app, not by the model. "Based on" under an answer shows
 
 ## Tools
 
-All of them only read. They are described in `app/src/main/assets/assistant-tools.json`, apart from the code, so that another program can offer the same ones. `inputs` at the top describes the inputs that several tools share; a tool lists the ones it takes, and adds or replaces some in `own`.
+All of them only read. They can filter by period, type, category (or all but some), words anywhere in the record, text in the name or note, the currency it was entered in, and amount. They are described in `app/src/main/assets/assistant-tools.json`, apart from the code, so that another program can offer the same ones. `inputs` at the top describes the inputs that several tools share; a tool lists the ones it takes, and adds or replaces some in `own`.
 
 | Tool | What it returns |
 |---|---|
@@ -26,7 +26,17 @@ All of them only read. They are described in `app/src/main/assets/assistant-tool
 | `compare_periods` | The change between two periods, overall and by category |
 | `get_top_records` | The biggest records |
 
-Amounts are converted to one currency at each record's own day's rate. Records after today are left out unless asked for. Anything that makes a figure incomplete, such as a missing exchange rate or a period that is not over, is returned in `notes`. A wrong input returns `{"error": …}` saying what to fix, so the model can try again.
+Three more put something on the screen under the answer. They are marked `app_only`, as they mean nothing outside this app:
+
+| Tool | What it shows |
+|---|---|
+| `show_records` | A scrollable list of every matching record; tapping one opens it |
+| `show_chart` | Totals per day, week or month as bars, or a line per category. Drawn with the charts of the Analytics screen. |
+| `show_analytics_button` | A button that opens Analytics on the same period, categories and currencies. A chart gets one by itself when Analytics can filter the same way. |
+
+These cards hold the filters and not the figures, so they follow later changes to the records.
+
+Amounts are converted to the main currency chosen in Settings, at each record's own day's rate. Records after today are left out unless asked for. Anything that makes a figure incomplete, such as a missing exchange rate or a period that is not over, is returned in `notes`. A wrong input returns `{"error": …}` saying what to fix, so the model can try again.
 
 ## The API key
 

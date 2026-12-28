@@ -22,6 +22,7 @@ All fields are optional, and every one that is set must match. `{}` finds every 
 | `amount_currency` | Compare amounts converted to this currency at each record's day's rate. Left out: the amount as entered. |
 | `type` | `all` (default), `expense`, `income` |
 | `category_ids` | Any of these categories, subcategories included. To go by name, use a text rule on `category`. |
+| `exclude_category_ids` | Leave out these categories, subcategories included |
 | `currencies` | Entered in any of these currencies |
 | `include_upcoming` | Also return records after today, including repeats that have not happened yet. Default `false`; the result says how many were left out. |
 | `sort` | `newest` (default), `oldest`, `highest_amount`, `lowest_amount` (amounts compared in the main currency) |

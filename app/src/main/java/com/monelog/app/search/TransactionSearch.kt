@@ -58,6 +58,7 @@ object TransactionSearch {
             if (query.to != null && r.date > query.to) return false
             if (query.type != RecordType.ALL && r.isIncome != (query.type == RecordType.INCOME)) return false
             if (query.categoryIds.isNotEmpty() && r.categoryIds.none { it in query.categoryIds }) return false
+            if (r.categoryIds.any { it in query.excludeCategoryIds }) return false
             if (paidIn.isNotEmpty() && r.tx.currency.uppercase() !in paidIn) return false
             if (!words.all { it.matches(r) }) return false
             if (rules.isNotEmpty()) {

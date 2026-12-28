@@ -18,7 +18,8 @@ class ToolDefinition(val name: String, val title: String, val description: Strin
 /**
  * The tools, read from assets/assistant-tools.json. They are data and not code so that another program
  * can offer the same ones. In the file, "inputs" at the top describes the inputs that several tools
- * share; a tool names the ones it takes and adds or replaces some in "own".
+ * share; a tool names the ones it takes and adds or replaces some in "own". Tools marked "app_only"
+ * put something on this app's screen, so they are of no use to another program.
  */
 object ToolDefinitions {
     const val FILE = "assistant-tools.json"

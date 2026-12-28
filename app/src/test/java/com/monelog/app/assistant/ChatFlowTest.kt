@@ -40,6 +40,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 
 /** From setting up a provider to an answer worked out from the phone's records, in the real app with a scripted model. */
@@ -140,6 +141,72 @@ class ChatFlowTest {
         assertTrue("\"limit\":1" in next[6].getValue("tool_calls").jsonArray[0].jsonObject.getValue("function").jsonObject.getValue("arguments").jsonPrimitive.content)
         ui.onNodeWithContentDescription("Clear chat").performClick()
         waitFor("What would you like to know?")
+    }
+
+    @Test fun listsChartsAndAnalytics() {
+        signedUp()
+        val month = YearMonth.now()
+        fun at(d: LocalDate) = d.atTime(9, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        runBlocking {
+            app.services.db.categories().upsert(listOf("Travel" to 0xFFF76B15, "Home" to 0xFF12A594).mapIndexed { i, (n, c) ->
+                CategoryEntity(id = n, name = n, icon = "food", color = c.toInt(), isIncome = false, position = i + 1) })
+            app.services.db.transactions().upsert((1L..11L).flatMap { back ->
+                listOf("food", "Travel", "Home").mapIndexed { i, c ->
+                    TransactionEntity(id = "$c$back", name = if (c == "food") "711 Silom" else "$c item", description = if (i == 1) "snacks at 711" else null,
+                        price = 400.0 + (back * 577 + i * 901) % 1500, currency = "THB", categoryId = c, from = at(month.minusMonths(back).atDay(5 + i)), completed = true)
+                }
+            })
+        }
+        waitFor("Dinner 0")
+        ui.onNodeWithContentDescription("Ask AI").performClick()
+        waitFor("What would you like to know?")
+
+        model.replies += call("show_records", """{"title":"Records with 711","text":["711"]}""")
+        model.replies += answer("There are **22 records** with 711 in the name or note.")
+        type("List everything with 711")
+        waitFor("22 Records")
+        shot("chat-list")
+        // The list scrolls inside its card, and a record opens.
+        ui.onNodeWithContentDescription("Records with 711").performScrollToIndex(21)
+        ui.onAllNodesWithText("711 Silom").onFirst().performClick()
+        ui.waitUntilDoesNotExist(hasText("22 Records"), 10_000)
+        activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        waitFor("22 Records")
+
+        val from = month.minusMonths(11).atDay(1)
+        model.replies += call("show_chart", """{"title":"Spending per month","from":"$from","group_by":"month"}""")
+        model.replies += answer("Your spending went up and down.")
+        type("Spending over the last 12 months?")
+        waitFor("Your spending went up and down.")
+        waitFor("average ")
+        shot("chat-bars")
+        model.replies += call("show_chart", """{"title":"By category","from":"$from","group_by":"month","split_by_category":true}""")
+        model.replies += call("show_analytics_button", """{"from":"$from","to":"${LocalDate.now()}"}""")
+        model.replies += answer("Travel moved the most.")
+        type("And by category?")
+        waitFor("Travel moved the most.")
+        waitFor("Home")
+        shot("chat-lines")
+        // The chart has its own button, so the second one is left out.
+        ui.onAllNodesWithText("Open in Analytics").onLast().performScrollTo().performClick()
+        waitFor("All Categories")
+        // In December the last 12 months are the calendar year.
+        ui.onNodeWithText(if (month.monthValue == 12) "Year" else "12 Months").assertIsSelected()
+        shot("chat-analytics")
+    }
+
+    @Test fun figuresInAnotherCurrencyAreNotCarriedOver() {
+        signedUp()
+        val a = app.services.assistant
+        fun ask(q: String) { a.ask(q); ui.waitUntil(10_000) { a.turns.value.last().answer != null } }
+        model.replies += answer("One."); ask("First")
+        model.replies += answer("Two."); ask("Second")
+        assertEquals(4, model.requests.last().second.getValue("messages").jsonArray.size)
+        app.services.prefs.setMainCurrency("USD")
+        model.replies += answer("Three."); ask("Third")
+        val sent = model.requests.last().second.getValue("messages").jsonArray
+        assertEquals(2, sent.size)
+        assertTrue("Always answer in USD, written like \$1,234.50" in sent[0].jsonObject.getValue("content").jsonPrimitive.content)
     }
 
     @Test fun aRefusalIsExplainedAndCanBeTriedAgain() {

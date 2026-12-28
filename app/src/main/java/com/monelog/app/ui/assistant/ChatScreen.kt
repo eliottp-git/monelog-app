@@ -35,19 +35,24 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.monelog.app.Services
 import com.monelog.app.assistant.Step
 import com.monelog.app.assistant.Turn
+import com.monelog.app.search.TransactionQuery
 import com.monelog.app.ui.theme.*
+import kotlinx.coroutines.delay
 import java.util.Locale
 
 private val examples = listOf(
     "How much did I spend this month?",
     "Where did my money go last month?",
-    "Am I spending more than last month?",
-    "What were my biggest expenses this year?",
+    "How did my spending change over the last 12 months?",
+    "List my biggest expenses this year",
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(services: Services, onBack: () -> Unit, onSetup: () -> Unit) {
+fun ChatScreen(
+    services: Services, onBack: () -> Unit, onSetup: () -> Unit,
+    onOpen: (id: String) -> Unit, onAnalytics: (TransactionQuery) -> Unit,
+) {
     val assistant = services.assistant
     val turns by assistant.turns.collectAsStateWithLifecycle()
     val ready by services.assistantSettings.ready.collectAsStateWithLifecycle()
@@ -55,9 +60,18 @@ fun ChatScreen(services: Services, onBack: () -> Unit, onSetup: () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     val list = rememberLazyListState()
 
-    // A new question, step or answer comes into view; the end item is what sits below the last turn.
-    val last = turns.lastOrNull()
-    LaunchedEffect(turns.size, last?.steps?.size, last?.isRunning) { if (turns.isNotEmpty()) list.animateScrollToItem(turns.size - 1) }
+    // A new question or answer comes into view, but coming back from a record keeps the place.
+    val now = "${turns.size} $running"
+    var seen by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(now) {
+        if (now == seen) return@LaunchedEffect
+        seen = now
+        if (turns.isEmpty()) return@LaunchedEffect
+        list.animateScrollToItem(turns.lastIndex)
+        // Lists and charts take a moment to get their full height.
+        delay(300)
+        if (!list.isScrollInProgress) list.animateScrollToItem(turns.lastIndex)
+    }
 
     Scaffold(
         containerColor = Bg,
@@ -85,7 +99,7 @@ fun ChatScreen(services: Services, onBack: () -> Unit, onSetup: () -> Unit) {
                 if (ready) Welcome(services.assistantSettings.model) { assistant.ask(it) } else NotSetUp(onSetup)
             }
             itemsIndexed(turns) { i, t ->
-                TurnView(t, onRetry = if (i == turns.lastIndex && ready) ({ assistant.retry() }) else null)
+                TurnView(services, t, onOpen, onAnalytics, onRetry = if (i == turns.lastIndex && ready) ({ assistant.retry() }) else null)
             }
         }
     }
@@ -119,7 +133,7 @@ private fun Welcome(model: String, onAsk: (String) -> Unit) {
 }
 
 @Composable
-private fun TurnView(t: Turn, onRetry: (() -> Unit)?) {
+private fun TurnView(services: Services, t: Turn, onOpen: (String) -> Unit, onAnalytics: (TransactionQuery) -> Unit, onRetry: (() -> Unit)?) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Surface(
             shape = RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp), color = Color(0xFF1E3A5F),
@@ -137,6 +151,7 @@ private fun TurnView(t: Turn, onRetry: (() -> Unit)?) {
                 Text(t.steps.lastOrNull()?.let { "Reading the result: ${it.title.lowercase()}" } ?: "Thinking", color = Muted)
             }
         }
+        if (t.answer != null) AnswerCards(services, t.cards, onOpen, onAnalytics)
         if (t.steps.isNotEmpty() && !t.isRunning) Steps(t)
     }
 }
