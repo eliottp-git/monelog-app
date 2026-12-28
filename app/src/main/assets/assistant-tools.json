@@ -1,0 +1,72 @@
+{
+  "inputs": {
+    "from": {"type": "string", "description": "First day, included, as yyyy-MM-dd. Leave out for no lower limit."},
+    "to": {"type": "string", "description": "Last day, included, as yyyy-MM-dd. Leave out for no upper limit."},
+    "type": {"type": "string", "enum": ["expense", "income", "all"], "description": "Which records count."},
+    "categories": {"type": "array", "items": {"type": "string"}, "description": "Only records in any of these categories, by name as returned by list_categories. Subcategories are included."},
+    "keywords": {"type": "string", "description": "Words that must all appear in the record's name, note or category. Put a phrase in double quotes."},
+    "currencies": {"type": "array", "items": {"type": "string"}, "description": "Only records entered in any of these currencies, as three-letter codes."},
+    "min_amount": {"type": "number", "description": "Smallest amount, in the currency of the results. Always positive."},
+    "max_amount": {"type": "number", "description": "Largest amount, in the currency of the results. Always positive."},
+    "include_upcoming": {"type": "boolean", "description": "Also count records dated after today, such as repeats still to come. Default false."},
+    "currency": {"type": "string", "description": "Three-letter currency to give the results in. Default: the user's main currency. Each record is converted at its own day's rate."}
+  },
+  "tools": [
+    {
+      "name": "list_categories",
+      "title": "Categories",
+      "description": "Lists the user's categories with their type, parent category and number of records. The user chose these names, so call this before filtering by category.",
+      "inputs": ["type"]
+    },
+    {
+      "name": "search_records",
+      "title": "Records",
+      "description": "Finds individual records and returns their date, name, note, category and amount, with the count and total of every match. For totals alone use get_totals; for the biggest records use get_top_records.",
+      "inputs": ["from", "to", "type", "categories", "keywords", "currencies", "min_amount", "max_amount", "include_upcoming", "currency"],
+      "own": {
+        "sort": {"type": "string", "enum": ["newest", "oldest"], "description": "Default newest."},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Records to return. Default 20."},
+        "offset": {"type": "integer", "minimum": 0, "description": "Records to skip, to read the next page."}
+      }
+    },
+    {
+      "name": "get_totals",
+      "title": "Totals",
+      "description": "Adds up income and expenses over a period, with the net result and the average expense per day.",
+      "inputs": ["from", "to", "type", "categories", "keywords", "currencies", "min_amount", "max_amount", "include_upcoming", "currency"]
+    },
+    {
+      "name": "get_breakdown",
+      "title": "Breakdown",
+      "description": "Splits expenses (or income) into groups: by category, by record name, or over time by day, week or month. Gives each group's total, number of records and share, and the average per group over time.",
+      "inputs": ["from", "to", "type", "categories", "keywords", "currencies", "min_amount", "max_amount", "include_upcoming", "currency"],
+      "own": {
+        "type": {"type": "string", "enum": ["expense", "income"], "description": "Default expense."},
+        "group_by": {"type": "string", "enum": ["category", "name", "day", "week", "month"], "description": "How to split. Weeks start on Monday."}
+      },
+      "required": ["group_by"]
+    },
+    {
+      "name": "compare_periods",
+      "title": "Comparison",
+      "description": "Compares expenses (or income) in one period with an earlier one: both totals, the change, and the categories that changed most. Choose periods of the same length; when the current month is not over, compare it with the same days of the other month.",
+      "inputs": ["from", "to", "categories", "keywords", "currencies", "min_amount", "max_amount", "include_upcoming", "currency"],
+      "own": {
+        "type": {"type": "string", "enum": ["expense", "income"], "description": "Default expense."},
+        "compare_from": {"type": "string", "description": "First day of the period to compare with, as yyyy-MM-dd."},
+        "compare_to": {"type": "string", "description": "Last day of the period to compare with, as yyyy-MM-dd."}
+      },
+      "required": ["from", "to", "compare_from", "compare_to"]
+    },
+    {
+      "name": "get_top_records",
+      "title": "Biggest records",
+      "description": "Returns the biggest single expenses (or income), largest first, compared in one currency.",
+      "inputs": ["from", "to", "categories", "keywords", "currencies", "min_amount", "max_amount", "include_upcoming", "currency"],
+      "own": {
+        "type": {"type": "string", "enum": ["expense", "income"], "description": "Default expense."},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Records to return. Default 10."}
+      }
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+# AI assistant
+
+"Ask AI" answers questions about the records, such as "How much did I spend on food last month?". Each person connects their own AI provider in Settings, AI assistant: any provider that accepts OpenAI's chat completions format and supports tools.
+
+## How a question is answered
+
+1. The app sends the provider the question, short instructions (today's date, the main currency, how to answer) and a list of **tools**: functions it can run, each described by a name, a purpose and its inputs. No records are sent yet.
+2. Instead of answering, the model can reply "run `get_totals` with these inputs". It never runs anything itself.
+3. The app runs the tool on this phone's records and sends the result back.
+4. Steps 2 and 3 repeat until the model has what it needs and answers in words. After 10 requests the app gives up.
+
+The provider keeps nothing between requests, so every request carries the conversation so far. The oldest questions are dropped when it gets long. The conversation is kept in memory only and is gone when the app closes.
+
+All sums are done by the app, not by the model. "Based on" under an answer shows each tool that was used, its inputs and exactly what was sent back.
+
+## Tools
+
+All of them only read. They are described in `app/src/main/assets/assistant-tools.json`, apart from the code, so that another program can offer the same ones. `inputs` at the top describes the inputs that several tools share; a tool lists the ones it takes, and adds or replaces some in `own`.
+
+| Tool | What it returns |
+|---|---|
+| `list_categories` | Category names, type, parent and number of records |
+| `search_records` | Matching records, with the count and total of all matches |
+| `get_totals` | Income, expenses, net and the average expense per day |
+| `get_breakdown` | Totals by category, record name, day, week or month |
+| `compare_periods` | The change between two periods, overall and by category |
+| `get_top_records` | The biggest records |
+
+Amounts are converted to one currency at each record's own day's rate. Records after today are left out unless asked for. Anything that makes a figure incomplete, such as a missing exchange rate or a period that is not over, is returned in `notes`. A wrong input returns `{"error": …}` saying what to fix, so the model can try again.
+
+## The API key
+
+The key is encrypted with AES-256-GCM before it is saved. The encryption key is made and held by the Android Keystore, which lets the app use it but never read it. The API key is only sent to the address it was entered for, over https; changing to another provider's address asks for a new key.
+
+## Where it lives
+
+In `app/src/main/java/com/monelog/app/assistant`: `Assistant` (the conversation and the loop above), `ChatApi` (one request to the provider), `RecordTools` (runs the tools), `AssistantSettings` and `KeyVault` (address, model and encrypted key). The screens are in `ui/assistant`.

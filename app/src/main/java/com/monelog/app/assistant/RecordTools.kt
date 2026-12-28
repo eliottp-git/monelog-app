@@ -1,0 +1,376 @@
+package com.monelog.app.assistant
+
+import com.monelog.app.data.CategoryEntity
+import com.monelog.app.data.Prefs
+import com.monelog.app.data.Repository
+import com.monelog.app.fx.FxRepository
+import com.monelog.app.search.InvalidQueryException
+import com.monelog.app.search.LocalDateSerializer
+import com.monelog.app.search.RecordType
+import com.monelog.app.search.SearchRecord
+import com.monelog.app.search.SearchResult
+import com.monelog.app.search.SearchService
+import com.monelog.app.search.TextFold
+import com.monelog.app.search.TransactionQuery
+import com.monelog.app.search.TransactionSearch
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+import java.time.temporal.TemporalAdjusters
+import kotlin.math.abs
+
+/** What the tools read. Nothing here can change a record. */
+interface RecordSource {
+    suspend fun search(query: TransactionQuery): SearchResult
+    suspend fun categories(): List<CategoryEntity>
+    val mainCurrency: String
+    val converter: TransactionSearch.Converter
+    fun today(): LocalDate = LocalDate.now()
+}
+
+/** The records saved on this phone. */
+class PhoneRecords(
+    private val search: SearchService, private val repo: Repository, private val fx: FxRepository, private val prefs: Prefs,
+) : RecordSource {
+    override suspend fun search(query: TransactionQuery) = search.search(query)
+    override suspend fun categories() = repo.categories.first()
+    override val mainCurrency get() = prefs.mainCurrency.value
+    override val converter = TransactionSearch.Converter(fx::convert)
+}
+
+/** A problem with the inputs, in words the model can act on. */
+private class ToolInputException(message: String) : Exception(message)
+
+/** Runs the tools of assistant-tools.json over the records. Every sum is worked out here, never by the model. */
+class RecordTools(val definitions: List<ToolDefinition>, private val source: RecordSource) {
+    private val byName = definitions.associateBy { it.name }
+
+    /** Runs [name] with [arguments], a JSON object as text. A mistake comes back as {"error": …} for the model to correct. */
+    suspend fun run(name: String, arguments: String): JsonObject = try {
+        val definition = byName[name] ?: throw ToolInputException("There is no tool named $name. Tools: ${byName.keys.joinToString()}")
+        val a = parse(definition, arguments)
+        when (name) {
+            "list_categories" -> listCategories(a)
+            "search_records" -> searchRecords(a)
+            "get_totals" -> totals(a)
+            "get_breakdown" -> breakdown(a)
+            "compare_periods" -> compare(a)
+            "get_top_records" -> top(a)
+            else -> throw ToolInputException("$name is not available")
+        }
+    } catch (e: ToolInputException) {
+        error(e.message)
+    } catch (e: InvalidQueryException) {
+        error(e.message)
+    }
+
+    private fun error(message: String?) = buildJsonObject { put("error", message ?: "That did not work") }
+
+    @Serializable
+    private data class Inputs(
+        @Serializable(LocalDateSerializer::class) val from: LocalDate? = null,
+        @Serializable(LocalDateSerializer::class) val to: LocalDate? = null,
+        @SerialName("compare_from") @Serializable(LocalDateSerializer::class) val compareFrom: LocalDate? = null,
+        @SerialName("compare_to") @Serializable(LocalDateSerializer::class) val compareTo: LocalDate? = null,
+        val type: RecordType? = null,
+        val categories: List<String> = emptyList(),
+        val keywords: String = "",
+        val currencies: List<String> = emptyList(),
+        @SerialName("min_amount") val minAmount: Double? = null,
+        @SerialName("max_amount") val maxAmount: Double? = null,
+        @SerialName("include_upcoming") val includeUpcoming: Boolean = false,
+        val currency: String? = null,
+        val sort: Sort = Sort.NEWEST,
+        val limit: Int? = null,
+        val offset: Int = 0,
+        @SerialName("group_by") val groupBy: GroupBy? = null,
+    )
+
+    @Serializable
+    private enum class Sort { @SerialName("newest") NEWEST, @SerialName("oldest") OLDEST }
+
+    @Serializable
+    private enum class GroupBy {
+        @SerialName("category") CATEGORY, @SerialName("name") NAME,
+        @SerialName("day") DAY, @SerialName("week") WEEK, @SerialName("month") MONTH,
+    }
+
+    private fun parse(definition: ToolDefinition, arguments: String): Inputs {
+        val given = try {
+            Json.parseToJsonElement(arguments.ifBlank { "{}" }) as? JsonObject
+        } catch (e: IllegalArgumentException) { null } ?: throw ToolInputException("The inputs must be one JSON object")
+        // Models often send null or "" for an input they mean to leave out.
+        val set = given.filterValues { it !is JsonNull && (it as? JsonPrimitive)?.contentOrNull != "" }
+        val unknown = set.keys - definition.inputs
+        if (unknown.isNotEmpty()) throw ToolInputException("${definition.name} has no input ${unknown.joinToString()}. Inputs: ${definition.inputs.joinToString()}")
+        val a = try {
+            Json.decodeFromJsonElement(Inputs.serializer(), JsonObject(set))
+        } catch (e: IllegalArgumentException) { throw ToolInputException(e.message ?: "The inputs could not be read") }
+        if (a.limit != null && a.limit !in 1..MAX_RECORDS) throw ToolInputException("limit must be from 1 to $MAX_RECORDS")
+        return a
+    }
+
+    /** The records an input asks for, each with its amount in one currency. */
+    private inner class Found(val a: Inputs, val from: LocalDate?, val to: LocalDate?, val currency: String, val result: SearchResult) {
+        val today = source.today()
+        private val amounts = result.records.associateWith { r ->
+            source.converter.convert(r.tx.price, r.tx.currency, currency, r.date)
+        }
+        fun amount(r: SearchRecord): Double? = amounts[r]
+        fun total(records: Collection<SearchRecord> = result.records) = records.sumOf { amount(it) ?: 0.0 }
+        val records get() = result.records
+
+        /** First and last day the figures cover: what was asked, else from the first record to today. */
+        val firstDay = from ?: records.minOfOrNull { it.date }
+        val lastDay = when {
+            a.includeUpcoming -> to ?: records.maxOfOrNull { it.date }
+            to != null && to <= today -> to
+            else -> today
+        }
+        val days = if (firstDay == null || lastDay == null || firstDay > lastDay) 0 else ChronoUnit.DAYS.between(firstDay, lastDay) + 1
+
+        fun JsonObjectBuilder.scope() {
+            put("currency", currency)
+            put("from", firstDay?.toString())
+            put("to", lastDay?.toString())
+            put("days", days)
+            notes()
+        }
+
+        fun JsonObjectBuilder.notes() {
+            val notes = buildList {
+                if (to != null && to > today && !a.includeUpcoming) add("The period runs past today ($today), so it is not over yet")
+                if (result.hiddenUpcoming > 0) add("${result.hiddenUpcoming} matching records dated after today are left out")
+                val unknown = amounts.values.count { it == null }
+                // An amount limit leaves out records that cannot be compared, so they are not counted here.
+                if (unknown > 0) add("$unknown records have no known exchange rate and are missing from the amounts")
+                else if (result.missingRates && (a.minAmount != null || a.maxAmount != null)) add("Some records may be missing because their exchange rate is not known")
+            }
+            if (notes.isNotEmpty()) put("notes", JsonArray(notes.map(::JsonPrimitive)))
+        }
+    }
+
+    private suspend fun find(a: Inputs, defaultType: RecordType, from: LocalDate? = a.from, to: LocalDate? = a.to): Found {
+        val currency = (a.currency ?: source.mainCurrency).uppercase()
+        val query = TransactionQuery(
+            keywords = a.keywords, from = from, to = to, type = a.type ?: defaultType,
+            minAmount = a.minAmount, maxAmount = a.maxAmount,
+            amountCurrency = currency, categoryIds = categoryIds(a.categories), currencies = a.currencies.toSet(),
+            includeUpcoming = a.includeUpcoming,
+        )
+        query.requireValid()
+        return Found(a, from, to, currency, source.search(query))
+    }
+
+    private suspend fun categoryIds(names: List<String>): Set<String> {
+        if (names.isEmpty()) return emptySet()
+        val all = source.categories().groupBy { TextFold.fold(it.name) }
+        return names.flatMap { n ->
+            all[TextFold.fold(n)] ?: throw ToolInputException(
+                "There is no category named \"$n\". Categories: ${all.values.flatten().map { it.name }.distinct().joinToString()}. " +
+                    "To look for a word in names and notes, use keywords."
+            )
+        }.mapTo(HashSet()) { it.id }
+    }
+
+    private suspend fun listCategories(a: Inputs): JsonObject {
+        val all = source.categories()
+        val byId = all.associateBy { it.id }
+        val counts = source.search(TransactionQuery()).records.groupingBy { it.category?.id }.eachCount()
+        val type = a.type ?: RecordType.ALL
+        return buildJsonObject {
+            put("categories", JsonArray(all.filter { type == RecordType.ALL || it.isIncome == (type == RecordType.INCOME) }.map { c ->
+                buildJsonObject {
+                    put("name", c.name)
+                    put("type", if (c.isIncome) "income" else "expense")
+                    c.parentCategoryId?.let { byId[it] }?.let { put("parent", it.name) }
+                    put("records", counts[c.id] ?: 0)
+                }
+            }))
+            counts[null]?.let { put("records_without_category", it) }
+        }
+    }
+
+    private suspend fun searchRecords(a: Inputs): JsonObject {
+        val f = find(a, RecordType.ALL)
+        val order = compareBy<SearchRecord>({ it.tx.from }, { it.tx.name }, { it.tx.id })
+        val page = f.records.sortedWith(if (a.sort == Sort.NEWEST) order.reversed() else order).drop(a.offset.coerceAtLeast(0)).take(a.limit ?: 20)
+        val (income, expenses) = f.records.partition { it.isIncome }
+        return buildJsonObject {
+            with(f) { scope() }
+            put("count", f.records.size)
+            put("expenses", money(f.total(expenses)))
+            put("income", money(f.total(income)))
+            put("records", JsonArray(page.map { record(it, f) }))
+            val left = f.records.size - a.offset.coerceAtLeast(0) - page.size
+            if (left > 0) put("more_records", left)
+        }
+    }
+
+    private suspend fun top(a: Inputs): JsonObject {
+        val f = find(a, RecordType.EXPENSE)
+        val known = f.records.filter { f.amount(it) != null }
+            .sortedWith(compareByDescending<SearchRecord> { f.amount(it) }.thenByDescending { it.tx.from }.thenBy { it.tx.id })
+        return buildJsonObject {
+            with(f) { scope() }
+            put("count", f.records.size)
+            put("records", JsonArray(known.take(a.limit ?: 10).map { record(it, f) }))
+        }
+    }
+
+    private fun record(r: SearchRecord, f: Found) = buildJsonObject {
+        put("date", r.date.toString())
+        put("name", r.tx.name)
+        r.tx.description?.takeIf { it.isNotBlank() }?.let { put("note", it.take(200)) }
+        put("category", r.category?.name ?: NO_CATEGORY)
+        put("type", if (r.isIncome) "income" else "expense")
+        put("amount", f.amount(r)?.let(::money) ?: JsonNull)
+        if (!r.tx.currency.equals(f.currency, ignoreCase = true)) put("entered_as", "${money(r.tx.price)} ${r.tx.currency}")
+    }
+
+    private suspend fun totals(a: Inputs): JsonObject {
+        val f = find(a, RecordType.ALL)
+        val (income, expenses) = f.records.partition { it.isIncome }
+        return buildJsonObject {
+            with(f) { scope() }
+            val type = a.type ?: RecordType.ALL
+            if (type != RecordType.INCOME) {
+                put("expenses", money(f.total(expenses)))
+                put("expense_records", expenses.size)
+                if (f.days > 0) put("average_expenses_per_day", money(f.total(expenses) / f.days))
+            }
+            if (type != RecordType.EXPENSE) {
+                put("income", money(f.total(income)))
+                put("income_records", income.size)
+            }
+            if (type == RecordType.ALL) put("net", money(f.total(income) - f.total(expenses)))
+        }
+    }
+
+    private suspend fun breakdown(a: Inputs): JsonObject {
+        val by = a.groupBy ?: throw ToolInputException("group_by is required")
+        val f = find(a, RecordType.EXPENSE)
+        val total = f.total()
+        class Group(val label: String, val records: List<SearchRecord>, val parent: String? = null) {
+            val sum = f.total(records)
+        }
+        val overTime = by != GroupBy.CATEGORY && by != GroupBy.NAME
+        val names = if (by == GroupBy.CATEGORY) source.categories().associate { it.id to it.name } else emptyMap()
+        val groups = when {
+            by == GroupBy.CATEGORY -> f.records.groupBy { it.category?.id }.map { (_, xs) ->
+                val c = xs.first().category
+                Group(c?.name ?: NO_CATEGORY, xs, c?.parentCategoryId?.let { names[it] })
+            }.sortedByDescending { it.sum }
+            by == GroupBy.NAME -> f.records.groupBy { TextFold.fold(it.tx.name) }.map { (_, xs) -> Group(xs.maxBy { it.tx.from }.tx.name, xs) }
+                .sortedByDescending { it.sum }
+            else -> {
+                fun start(d: LocalDate) = when (by) {
+                    GroupBy.DAY -> d
+                    GroupBy.WEEK -> d.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                    else -> d.withDayOfMonth(1)
+                }
+                fun next(d: LocalDate) = when (by) { GroupBy.DAY -> d.plusDays(1); GroupBy.WEEK -> d.plusWeeks(1); else -> d.plusMonths(1) }
+                val byStart = f.records.groupBy { start(it.date) }
+                // Steps without records are zeros, or averages and gaps would mislead.
+                val steps = if (f.days == 0L) emptyList() else generateSequence(start(f.firstDay!!), ::next).takeWhile { it <= f.lastDay!! }.toList()
+                if (steps.size > MAX_GROUPS) throw ToolInputException("That is ${steps.size} groups, and the most is $MAX_GROUPS. Use a shorter period or bigger steps.")
+                steps.map { s -> Group(if (by == GroupBy.MONTH) s.toString().take(7) else s.toString(), byStart[s].orEmpty()) }
+            }
+        }
+        val shown = if (overTime) groups else groups.take(TOP_GROUPS)
+        return buildJsonObject {
+            with(f) { scope() }
+            put("total", money(total))
+            put("count", f.records.size)
+            if (overTime && groups.isNotEmpty()) {
+                put("average_per_${by.name.lowercase()}", money(total / groups.size))
+                // Only whole weeks and months can be compared fairly.
+                val cut = buildList {
+                    if (isCut(f.firstDay!!, by, start = true)) add(shown.first().label)
+                    if (isCut(f.lastDay!!, by, start = false)) add(shown.last().label)
+                }.distinct()
+                if (cut.isNotEmpty()) put("incomplete_groups", JsonArray(cut.map(::JsonPrimitive)))
+            }
+            put("groups", JsonArray(shown.map { g ->
+                buildJsonObject {
+                    put(by.name.lowercase(), g.label)
+                    g.parent?.let { put("parent", it) }
+                    put("total", money(g.sum))
+                    put("count", g.records.size)
+                    if (total > 0) put("percent", percent(g.sum / total))
+                }
+            }))
+            val rest = groups.drop(shown.size)
+            if (rest.isNotEmpty()) put("other_groups", buildJsonObject {
+                put("groups", rest.size); put("total", money(rest.sumOf { it.sum })); put("count", rest.sumOf { it.records.size })
+            })
+        }
+    }
+
+    /** Whether a period that starts or ends on [d] covers only part of that week or month. */
+    private fun isCut(d: LocalDate, by: GroupBy, start: Boolean) = when (by) {
+        GroupBy.MONTH -> if (start) d.dayOfMonth != 1 else d.dayOfMonth != d.lengthOfMonth()
+        GroupBy.WEEK -> d.dayOfWeek != if (start) DayOfWeek.MONDAY else DayOfWeek.SUNDAY
+        else -> false
+    }
+
+    private suspend fun compare(a: Inputs): JsonObject {
+        if (a.from == null || a.to == null || a.compareFrom == null || a.compareTo == null)
+            throw ToolInputException("from, to, compare_from and compare_to are all required")
+        val now = find(a, RecordType.EXPENSE)
+        val before = find(a, RecordType.EXPENSE, a.compareFrom, a.compareTo)
+        fun byCategory(f: Found) = f.records.groupBy { it.category?.id }
+        val x = byCategory(now)
+        val y = byCategory(before)
+        class Change(val name: String, val now: Double, val before: Double)
+        val changes = (x.keys + y.keys).map { k ->
+            Change((x[k] ?: y.getValue(k)).first().category?.name ?: NO_CATEGORY, now.total(x[k].orEmpty()), before.total(y[k].orEmpty()))
+        }.sortedByDescending { abs(it.now - it.before) }
+        fun JsonObjectBuilder.change(n: Double, b: Double) {
+            put("change", money(n - b))
+            if (b > 0) put("change_percent", percent((n - b) / b))
+        }
+        fun period(f: Found) = buildJsonObject {
+            with(f) { scope() }
+            put("total", money(f.total()))
+            put("count", f.records.size)
+            if (f.days > 0) put("average_per_day", money(f.total() / f.days))
+        }
+        return buildJsonObject {
+            put("period", period(now))
+            put("compared_with", period(before))
+            change(now.total(), before.total())
+            if (now.days != before.days) put("notes", JsonArray(listOf(JsonPrimitive(
+                "The periods cover ${now.days} and ${before.days} days, so compare the averages per day or choose periods of the same length"))))
+            put("categories", JsonArray(changes.take(TOP_GROUPS).map { c ->
+                buildJsonObject {
+                    put("category", c.name); put("total", money(c.now)); put("compared_with", money(c.before)); change(c.now, c.before)
+                }
+            }))
+        }
+    }
+
+    private companion object {
+        const val NO_CATEGORY = "No Category"
+        const val MAX_RECORDS = 50
+        const val MAX_GROUPS = 100
+        const val TOP_GROUPS = 30
+
+        fun money(a: Double): JsonPrimitive = JsonPrimitive(BigDecimal.valueOf(a).setScale(2, RoundingMode.HALF_UP))
+        fun percent(a: Double): JsonPrimitive = JsonPrimitive(BigDecimal.valueOf(a * 100).setScale(1, RoundingMode.HALF_UP))
+    }
+}

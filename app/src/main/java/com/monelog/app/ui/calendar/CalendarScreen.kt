@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Add
@@ -77,6 +78,7 @@ fun CalendarScreen(
     /** A tap on a record's category icon. */
     onOpenCategory: (Row) -> Unit,
     onOpenSearch: () -> Unit,
+    onOpenAssistant: () -> Unit,
     onAdd: (isIncome: Boolean, categoryId: String?) -> Unit,
     onOpen: (id: String) -> Unit,
 ) {
@@ -157,7 +159,7 @@ fun CalendarScreen(
                 Box(Modifier.onSizeChanged { headerHeight = it.height }) { Header(
                     state = state, months = months, selected = selected,
                     chipState = chipState, chipsPlacedFor = chipsPlacedFor,
-                    onSelect = { vm.month.value = it }, onOpenSettings = onOpenSettings, onOpenAnalytics = { onOpenAnalytics(selected) }, onOpenSearch = onOpenSearch,
+                    onSelect = { vm.month.value = it }, onOpenSettings = onOpenSettings, onOpenAnalytics = { onOpenAnalytics(selected) }, onOpenSearch = onOpenSearch, onOpenAssistant = onOpenAssistant,
                     filter = filter, onFilter = { f -> filter = if (filter == f) null else f },
                 ) }
             }
@@ -245,7 +247,7 @@ fun CalendarScreen(
 private fun Header(
     state: MonthState, months: List<YearMonth>, selected: YearMonth, chipState: androidx.compose.foundation.lazy.LazyListState,
     chipsPlacedFor: androidx.compose.runtime.MutableState<YearMonth?>,
-    onSelect: (YearMonth) -> Unit, onOpenSettings: () -> Unit, onOpenAnalytics: () -> Unit, onOpenSearch: () -> Unit,
+    onSelect: (YearMonth) -> Unit, onOpenSettings: () -> Unit, onOpenAnalytics: () -> Unit, onOpenSearch: () -> Unit, onOpenAssistant: () -> Unit,
     filter: Boolean?, onFilter: (Boolean) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
@@ -260,6 +262,10 @@ private fun Header(
                     maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 16.sp),
                 )
             }
+            IconButton(onClick = onOpenAssistant, modifier = Modifier.clip(CircleShape).background(Color(0x33FFFFFF))) {
+                Icon(Icons.Filled.AutoAwesome, "Ask AI")
+            }
+            Spacer(Modifier.width(8.dp))
             IconButton(onClick = onOpenSearch, modifier = Modifier.clip(CircleShape).background(Color(0x33FFFFFF))) {
                 Icon(Icons.Filled.Search, "Search")
             }

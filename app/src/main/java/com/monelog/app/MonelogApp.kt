@@ -1,6 +1,13 @@
 package com.monelog.app
 
 import android.app.Application
+import com.monelog.app.assistant.Assistant
+import com.monelog.app.assistant.AssistantSettings
+import com.monelog.app.assistant.ChatApi
+import com.monelog.app.assistant.KeyVault
+import com.monelog.app.assistant.KeystoreVault
+import com.monelog.app.assistant.PhoneRecords
+import com.monelog.app.assistant.ToolDefinitions
 import com.monelog.app.data.AppDatabase
 import com.monelog.app.data.Prefs
 import com.monelog.app.data.Repository
@@ -29,11 +36,14 @@ open class MonelogApp : Application() {
     }
 }
 
-class Services(app: Application) {
+class Services(
+    app: Application,
+    val http: OkHttpClient = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build(),
+    vault: KeyVault = KeystoreVault(),
+) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val prefs = Prefs(app)
     val db = AppDatabase.build(app)
-    val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
     val fx = FxRepository(db.fx(), http, scope)
     val scheduler = SyncScheduler(app)
     val repo = Repository(db, scheduler, fx, prefs)
@@ -44,6 +54,11 @@ class Services(app: Application) {
         repo.materializeDue()
     })
     val importer = HistoryImporter(app, db)
+    val chatApi = ChatApi(http)
+    val assistantSettings = AssistantSettings(prefs, vault)
+    val assistant = Assistant(assistantSettings, chatApi, PhoneRecords(search, repo, fx, prefs), scope) {
+        ToolDefinitions.parse(app.assets.open(ToolDefinitions.FILE).bufferedReader().use { it.readText() })
+    }
 
     /** Shown on the calendar while the first launch loads the bundled history. */
     val importStatus = MutableStateFlow<String?>(null)

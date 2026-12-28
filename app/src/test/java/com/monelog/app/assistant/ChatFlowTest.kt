@@ -1,0 +1,225 @@
+package com.monelog.app.assistant
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.inspector.WindowInspector
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.test.core.app.ActivityScenario
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.monelog.app.MainActivity
+import com.monelog.app.MonelogApp
+import com.monelog.app.Services
+import com.monelog.app.data.CategoryEntity
+import com.monelog.app.data.TransactionEntity
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** From setting up a provider to an answer worked out from the phone's records, in the real app with a scripted model. */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], application = ChatTestApp::class, qualifiers = "w411dp-h891dp-420dpi")
+class ChatFlowTest {
+    @get:Rule val ui = createEmptyComposeRule()
+    private lateinit var activity: ActivityScenario<MainActivity>
+    private val app get() = RuntimeEnvironment.getApplication() as ChatTestApp
+    private val model get() = app.model
+
+    @Before fun setUp() = runBlocking {
+        app.start()
+        val s = app.services
+        s.prefs.setMainCurrency("THB")
+        s.prefs.setShownCurrencies(emptyList())
+        s.db.categories().upsert(listOf(CategoryEntity(id = "food", name = "Food", icon = "food", color = 0xFF4494F1.toInt(), isIncome = false, position = 0)))
+        s.db.transactions().upsert(listOf(320.0, 180.0).mapIndexed { i, p ->
+            TransactionEntity(id = "t$i", name = "Dinner $i", price = p, currency = "THB", categoryId = "food",
+                from = LocalDate.now().atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), completed = true)
+        })
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        Unit
+    }
+
+    @After fun tearDown() = activity.close()
+
+    private fun waitFor(text: String) = ui.waitUntilAtLeastOneExists(hasText(text, substring = true), 10_000)
+
+    /** Saves what is on screen when the `shots` property names a folder. */
+    private fun shot(name: String) {
+        val dir = System.getProperty("shots").orEmpty().ifEmpty { return }
+        ui.waitForIdle()
+        activity.onActivity {
+            val v = WindowInspector.getGlobalWindowViews().last()
+            val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+            v.draw(Canvas(b))
+            File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
+    private fun answer(text: String) = """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"$text"}}],"usage":{"total_tokens":1500}}"""
+    private fun call(tool: String, args: String) =
+        """{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"reasoning_content":"notes","tool_calls":[{"id":"c1","type":"function","function":{"name":"$tool","arguments":$args}}]}}],"usage":{"total_tokens":1000}}"""
+
+    private fun signedUp() = app.services.assistantSettings.save("https://ai.example/v1", "glm-test", "secret-key")
+    private fun type(q: String) { ui.onNodeWithContentDescription("Your question").performTextInput(q); ui.onNodeWithContentDescription("Send").performClick() }
+
+    @Test fun setUpAskAndFollowUp() {
+        waitFor("Dinner 0")
+        shot("chat-feed")
+        ui.onNodeWithContentDescription("Ask AI").performClick()
+        waitFor("Ask questions about your records")
+        ui.onNodeWithText("Set up").performClick()
+        ui.onNodeWithText("Save and test").assertIsNotEnabled()
+        ui.onNodeWithText("Z.ai (GLM)").performClick()
+        ui.onNodeWithText("API key").performTextInput("secret-key")
+        model.replies += answer("OK")
+        ui.onNodeWithText("Save and test").performClick()
+        waitFor("It works. glm-5.3-flash answered.")
+        shot("chat-settings")
+        assertEquals("https://api.z.ai/api/paas/v4/chat/completions", model.requests.last().first)
+        assertEquals("Bearer secret-key", model.keys.last())
+        // What is saved is not the key itself.
+        val file = app.getSharedPreferences("monelog", 0).all.values.joinToString()
+        assertFalse(file, "secret-key" in file)
+
+        ui.onNodeWithContentDescription("Back").performClick()
+        waitFor("What would you like to know?")
+        shot("chat-welcome")
+        // Arguments as text, as the format says.
+        model.replies += call("get_totals", """"{\"type\":\"expense\",\"categories\":[\"Food\"]}"""" )
+        model.replies += answer("You spent **฿500.00** on food:\\n- Dinner 0: ฿320.00\\n- Dinner 1: ฿180.00")
+        type("How much on food?")
+        waitFor("You spent ฿500.00 on food")
+        ui.onNodeWithText("Based on: totals").performClick()
+        waitFor("2 requests, 2,500 tokens")
+        shot("chat-answer")
+
+        val sent = model.requests.last().second.getValue("messages").jsonArray.map { it.jsonObject }
+        assertEquals(listOf("system", "user", "assistant", "tool"), sent.map { it.getValue("role").jsonPrimitive.content })
+        assertEquals("notes", sent[2].getValue("reasoning_content").jsonPrimitive.content)
+        assertEquals("c1", sent[3].getValue("tool_call_id").jsonPrimitive.content)
+        assertEquals("500.00", Json.parseToJsonElement(sent[3].getValue("content").jsonPrimitive.content).jsonObject.getValue("expenses").jsonPrimitive.content)
+
+        // A follow-up carries the conversation, without the model's old notes. This provider sends arguments as an object.
+        model.replies += call("get_top_records", """{"limit":1}""")
+        model.replies += answer("Dinner 0.")
+        type("And the biggest?")
+        waitFor("Based on: biggest records")
+        val next = model.requests.last().second.getValue("messages").jsonArray.map { it.jsonObject }
+        assertEquals(listOf("system", "user", "assistant", "tool", "assistant", "user", "assistant", "tool"), next.map { it.getValue("role").jsonPrimitive.content })
+        assertNull(next[2]["reasoning_content"])
+        assertTrue("\"limit\":1" in next[6].getValue("tool_calls").jsonArray[0].jsonObject.getValue("function").jsonObject.getValue("arguments").jsonPrimitive.content)
+        ui.onNodeWithContentDescription("Clear chat").performClick()
+        waitFor("What would you like to know?")
+    }
+
+    @Test fun aRefusalIsExplainedAndCanBeTriedAgain() {
+        signedUp()
+        waitFor("Dinner 0")
+        ui.onNodeWithContentDescription("Ask AI").performClick()
+        waitFor("What would you like to know?")
+        model.replies += """429:{"error":{"code":"1113","message":"Insufficient balance or no resource package. Please recharge."}}"""
+        type("Hello")
+        waitFor("no credit left")
+        waitFor("Please recharge.")
+        shot("chat-error")
+        model.replies += answer("Hi.")
+        ui.onNodeWithText("Try again").performClick()
+        waitFor("Hi.")
+        assertEquals(1, app.services.assistant.turns.value.size)
+    }
+
+    @Test fun stoppingEndsTheQuestionForGood() {
+        signedUp()
+        waitFor("Dinner 0")
+        ui.onNodeWithContentDescription("Ask AI").performClick()
+        waitFor("What would you like to know?")
+        model.replies += "wait:" + answer("Too late.")
+        type("Hello")
+        waitFor("Thinking")
+        ui.onNodeWithContentDescription("Stop").performClick()
+        waitFor("Stopped")
+        model.gate.countDown()
+        model.replies += answer("Second.")
+        type("Again")
+        waitFor("Second.")
+        assertEquals(listOf(null, "Second."), app.services.assistant.turns.value.map { it.answer })
+        // The stopped question is not part of the conversation.
+        assertEquals(2, model.requests.last().second.getValue("messages").jsonArray.size)
+    }
+
+    @Test fun aKeyIsNotSentToAnotherProvider() {
+        signedUp()
+        val s = app.services.assistantSettings
+        s.save("https://ai.example/v2/chat/completions/", "other", "")
+        assertEquals("https://ai.example/v2", s.connection()!!.address)
+        assertEquals("secret-key", s.connection()!!.key)
+        s.save("https://elsewhere.example/v1", "other", "")
+        assertNull(s.connection())
+        assertFalse(s.ready.value)
+        assertNull(AssistantSettings.parseAddress("http://ai.example/v1"))
+    }
+}
+
+/** Answers with the next scripted reply, "status:body", "wait:body" (held until [gate] opens) or a body, and remembers what it was sent. */
+class ScriptedModel : Interceptor {
+    val replies = ArrayDeque<String>()
+    val requests = mutableListOf<Pair<String, JsonObject>>()
+    val gate = java.util.concurrent.CountDownLatch(1)
+    val keys = mutableListOf<String?>()
+
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val req = chain.request()
+        val res = Response.Builder().request(req).protocol(Protocol.HTTP_1_1).message("")
+        if (!req.url.encodedPath.endsWith("/chat/completions")) return res.code(404).body("".toResponseBody()).build()
+        requests += req.url.toString() to Json.parseToJsonElement(Buffer().also { req.body!!.writeTo(it) }.readUtf8()).jsonObject
+        keys += req.header("Authorization")
+        val held = replies.first().startsWith("wait:")
+        val next = replies.removeFirst().removePrefix("wait:")
+        if (held) runCatching { gate.await(10, java.util.concurrent.TimeUnit.SECONDS) }
+        val status = Regex("^(\\d{3}):").find(next)
+        return res.code(status?.groupValues?.get(1)?.toInt() ?: 200)
+            .body(next.removePrefix(status?.value.orEmpty()).toResponseBody("application/json".toMediaType())).build()
+    }
+}
+
+class ChatTestApp : MonelogApp() {
+    val model = ScriptedModel()
+    override fun onCreate() {}
+    fun start() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(this)
+        // The Android Keystore is not there in these tests.
+        val vault = object : KeyVault {
+            override fun encrypt(text: String) = text.reversed()
+            override fun decrypt(stored: String) = stored.reversed()
+        }
+        services = Services(this, OkHttpClient.Builder().addInterceptor(model).build(), vault)
+    }
+}

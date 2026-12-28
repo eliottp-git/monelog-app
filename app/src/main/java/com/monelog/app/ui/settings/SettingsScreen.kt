@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
@@ -39,7 +40,7 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(services: Services, onBack: () -> Unit, onCategories: () -> Unit) {
+fun SettingsScreen(services: Services, onBack: () -> Unit, onCategories: () -> Unit, onAssistant: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val main by services.prefs.mainCurrency.collectAsStateWithLifecycle()
@@ -129,6 +130,15 @@ fun SettingsScreen(services: Services, onBack: () -> Unit, onCategories: () -> U
                     leadingContent = { Icon(Icons.Filled.Category, null) },
                     trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
                     modifier = Modifier.clickable(onClick = onCategories), colors = ListItemDefaults.colors(containerColor = Surface1),
+                    tonalElevation = 0.dp, shadowElevation = 0.dp,
+                )
+                val assistantReady by services.assistantSettings.ready.collectAsStateWithLifecycle()
+                ListItem(
+                    headlineContent = { Text("AI assistant") },
+                    supportingContent = { Text(if (assistantReady) services.assistantSettings.model else "Not set up", color = Muted) },
+                    leadingContent = { Icon(Icons.Filled.AutoAwesome, null) },
+                    trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+                    modifier = Modifier.clickable(onClick = onAssistant), colors = ListItemDefaults.colors(containerColor = Surface1),
                     tonalElevation = 0.dp, shadowElevation = 0.dp,
                 )
             }
@@ -288,7 +298,7 @@ private fun SignInForm(services: Services, onSignedIn: () -> Unit) {
 }
 
 @Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
     Surface(shape = RoundedCornerShape(22.dp), color = Surface1, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)

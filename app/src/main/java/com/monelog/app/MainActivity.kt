@@ -26,6 +26,8 @@ import com.monelog.app.ui.analytics.CategoryFilter
 import com.monelog.app.ui.analytics.Filters
 import com.monelog.app.ui.analytics.NO_CATEGORY
 import com.monelog.app.ui.analytics.Period
+import com.monelog.app.ui.assistant.AssistantSettingsScreen
+import com.monelog.app.ui.assistant.ChatScreen
 import com.monelog.app.ui.calendar.CalendarScreen
 import com.monelog.app.ui.calendar.CalendarViewModel
 import com.monelog.app.ui.categories.CategoriesScreen
@@ -67,6 +69,7 @@ class MainActivity : ComponentActivity() {
                                     "&upcoming=${row.date.isAfter(LocalDate.now())}") { launchSingleTop = true }
                             },
                             onOpenSearch = { nav.navigate("search") },
+                            onOpenAssistant = { nav.navigate("assistant") { launchSingleTop = true } },
                             onAdd = { income, cat -> nav.navigate("edit?income=$income" + (cat?.let { "&category=$it" } ?: "")) },
                             onOpen = { nav.navigate("details/$it") },
                         )
@@ -120,8 +123,12 @@ class MainActivity : ComponentActivity() {
                         SearchScreen(svm, onBack = { nav.popBackStack() }, onOpen = { nav.navigate("details/$it") })
                     }
                     composable("settings") {
-                        SettingsScreen(services, onBack = { nav.popBackStack() }, onCategories = { nav.navigate("categories") })
+                        SettingsScreen(services, onBack = { nav.popBackStack() }, onCategories = { nav.navigate("categories") }, onAssistant = { nav.navigate("assistant-settings") })
                     }
+                    composable("assistant") {
+                        ChatScreen(services, onBack = { nav.popBackStack() }, onSetup = { nav.navigate("assistant-settings") { launchSingleTop = true } })
+                    }
+                    composable("assistant-settings") { AssistantSettingsScreen(services, onBack = { nav.popBackStack() }) }
                     composable("categories") {
                         CategoriesScreen(services, onBack = { nav.popBackStack() }, onEdit = { id, income ->
                             nav.navigate("category?income=$income" + (id?.let { "&id=$it" } ?: ""))
