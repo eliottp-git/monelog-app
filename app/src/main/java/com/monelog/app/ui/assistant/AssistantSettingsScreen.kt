@@ -9,6 +9,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -34,6 +35,7 @@ private val providers = listOf(
 fun AssistantSettingsScreen(services: Services, onBack: () -> Unit) {
     val settings = services.assistantSettings
     val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
     var address by remember { mutableStateOf(settings.address) }
     var model by remember { mutableStateOf(settings.model) }
     // Never filled in with the saved key, so it can't be read off the screen.
@@ -46,6 +48,8 @@ fun AssistantSettingsScreen(services: Services, onBack: () -> Unit) {
     val keepsKey = hasKey && settings.keepsKey(address)
 
     fun saveAndTest() {
+        // Closes the keyboard, which would cover the result.
+        focus.clearFocus()
         busy = true; result = null
         scope.launch {
             result = try {

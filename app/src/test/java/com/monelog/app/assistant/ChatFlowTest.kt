@@ -102,6 +102,8 @@ class ChatFlowTest {
         model.replies += answer("OK")
         ui.onNodeWithText("Save and test").performClick()
         waitFor("It works. glm-5.3-flash answered.")
+        // The keyboard would cover the result if the field kept the focus.
+        ui.onAllNodes(isFocused() and hasSetTextAction()).assertCountEquals(0)
         shot("chat-settings")
         assertEquals("https://api.z.ai/api/paas/v4/chat/completions", model.requests.last().first)
         assertEquals("Bearer secret-key", model.keys.last())
