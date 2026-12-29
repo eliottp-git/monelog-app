@@ -85,6 +85,30 @@ class Prefs(context: Context) {
         get() = sp.getString("ai_key_encrypted", null)
         set(v) = sp.edit().putString("ai_key_encrypted", v).apply()
 
+    /** Whether new records get a location: null until the user has answered the question. */
+    private val _locationsOn = MutableStateFlow(if (sp.contains("locations_on")) sp.getBoolean("locations_on", false) else null)
+    val locationsOn: StateFlow<Boolean?> = _locationsOn.asStateFlow()
+    fun setLocationsOn(on: Boolean) {
+        sp.edit().putBoolean("locations_on", on).remove("locations_ask_again").apply(); _locationsOn.value = on
+    }
+
+    /** When to bring the question up once more after a "Not Now"; null when there is no reminder to come. */
+    val askAboutLocationsAgainAt: Long? get() = sp.getLong("locations_ask_again", 0).takeIf { it > 0 }
+
+    /** The answer "Not Now". Only the first one is followed by a reminder, at [remindAt]. */
+    fun declineLocations(remindAt: Long?) {
+        setLocationsOn(false)
+        if (remindAt != null) sp.edit().putLong("locations_ask_again", remindAt).apply()
+    }
+
+    /** The Supabase project has no table for locations yet, so they are only on this phone. */
+    private val _locationTableMissing = MutableStateFlow(sp.getBoolean("location_table_missing", false))
+    val locationTableMissing: StateFlow<Boolean> = _locationTableMissing.asStateFlow()
+    fun setLocationTableMissing(missing: Boolean) {
+        if (missing == _locationTableMissing.value) return
+        sp.edit().putBoolean("location_table_missing", missing).apply(); _locationTableMissing.value = missing
+    }
+
     fun lastPull(table: String): String = sp.getString("pull_$table", "1970-01-01T00:00:00Z")!!
     fun setLastPull(table: String, ts: String) = sp.edit().putString("pull_$table", ts).apply()
 
@@ -96,6 +120,7 @@ class Prefs(context: Context) {
 
     fun clearSession() {
         sp.edit().remove("sb_access").remove("sb_refresh").remove("sb_expires").remove("sb_user")
-            .remove("sb_email").remove("pull_transactions").remove("pull_categories").apply()
+            .remove("sb_email").remove("pull_transactions").remove("pull_categories").remove("pull_recurrences")
+            .remove("pull_transaction_locations").apply()
     }
 }

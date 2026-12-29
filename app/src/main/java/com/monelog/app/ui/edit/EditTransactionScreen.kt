@@ -59,6 +59,10 @@ import com.monelog.app.ui.Calc
 import com.monelog.app.ui.CategoryIcons
 import com.monelog.app.ui.Money
 import com.monelog.app.ui.SearchField
+import com.monelog.app.ui.location.LocationField
+import com.monelog.app.ui.location.LocationFormState
+import com.monelog.app.ui.location.LocationPicker
+import com.monelog.app.ui.location.rememberLocationPermission
 import com.monelog.app.ui.theme.*
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -112,8 +116,22 @@ fun EditTransactionScreen(
     var showEndDate by remember { mutableStateOf(false) }
     var askScope by remember { mutableStateOf<TransactionEntity?>(null) }
 
+    val place = remember { LocationFormState(services) }
+    var pickingPlace by remember { mutableStateOf(false) }
+    place.hereAndNow = id == null && repeatType == null && date == LocalDate.now()
+    // An occurrence that has no row of its own, or a new series, has nothing to keep a location with.
+    val canHavePlace = if (id == null) repeatType == null else !id.startsWith("v:")
+    val findPlace = { scope.launch { place.find() } }
+    val askPermission = rememberLocationPermission { granted -> if (granted) findPlace() else services.prefs.setLocationsOn(false) }
+    LaunchedEffect(Unit) {
+        // "Only this time" ends with the app, so a new record may have to ask again.
+        if (id == null && services.prefs.locationsOn.value == true) { if (services.position.allowed) findPlace() else askPermission() }
+    }
+    DisposableEffect(Unit) { onDispose { place.close() } }
+
     LaunchedEffect(id) {
         if (id != null) {
+            place.load(id)
             services.repo.loadTransaction(id)?.let { t ->
                 t.baseId?.let { services.repo.getRule(it) }?.takeIf { !it.deleted }?.let { r ->
                     repeatType = r.repeatType; repeatEvery = r.repeatEvery.toString(); endsType = r.endsType
@@ -174,6 +192,7 @@ fun EditTransactionScreen(
                     settings != null -> services.repo.saveWithRepeat(edited, settings, existing = prev != null)
                     else -> services.repo.saveTransaction(edited)
                 }
+                if (canHavePlace) place.save(edited.id)
                 onDone()
             }
         }
@@ -282,6 +301,7 @@ fun EditTransactionScreen(
                     Icon(Icons.Filled.Schedule, null, tint = Muted)
                 }
             }
+            if (canHavePlace) LocationField(place) { pickingPlace = true }
             RepeatSection(
                 repeatType, { repeatType = it }, repeatEvery, { repeatEvery = it.filter(Char::isDigit).take(3) },
                 endsType, { endsType = it }, endsCount, { endsCount = it.filter(Char::isDigit).take(4) },
@@ -311,6 +331,8 @@ fun EditTransactionScreen(
             Spacer(Modifier.height(24.dp))
         }
     }
+
+    if (pickingPlace) LocationPicker(services, place.value, "Use This Location", onPick = { place.set(it); pickingPlace = false }, onClose = { pickingPlace = false })
 
     if (showCatSheet) {
         CategoryPickerSheet(
@@ -349,11 +371,11 @@ fun EditTransactionScreen(
                 Column(horizontalAlignment = Alignment.End) {
                     if (onlyAllowed) TextButton(onClick = {
                         askScope = null
-                        scope.launch { services.repo.saveOccurrence(edited); onDone() }
+                        scope.launch { services.repo.saveOccurrence(edited); if (canHavePlace) place.save(edited.id); onDone() }
                     }) { Text("Only this one") }
                     TextButton(onClick = {
                         askScope = null
-                        scope.launch { services.repo.saveFollowing(existing!!, edited, settings); onDone() }
+                        scope.launch { services.repo.saveFollowing(existing!!, edited, settings); if (canHavePlace) place.save(edited.id); onDone() }
                     }) { Text("This and following") }
                     TextButton(onClick = { askScope = null }) { Text("Cancel") }
                 }

@@ -146,13 +146,14 @@ class StarterCategoriesSyncTest {
 }
 
 /** Just enough of PostgREST: upsert by id, and rows changed since a timestamp. */
-private class FakeSupabase : Interceptor {
+internal class FakeSupabase : Interceptor {
     private val tables = mutableMapOf<String, LinkedHashMap<String, JsonObject>>()
     private var clock = 0
     var failing = emptySet<String>()
 
     fun ids(table: String) = tables[table].orEmpty().keys.toSet()
     fun names(table: String) = tables[table].orEmpty().values.map { it["name"]!!.jsonPrimitive.content }
+    fun row(table: String, id: String) = tables[table]?.get(id)
     fun put(table: String, c: CategoryDto) = store(table, Json.encodeToJsonElement(CategoryDto.serializer(), c), false)
 
     private fun store(table: String, row: JsonElement, insertOnly: Boolean) {

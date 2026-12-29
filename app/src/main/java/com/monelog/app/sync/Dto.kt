@@ -1,6 +1,7 @@
 package com.monelog.app.sync
 
 import com.monelog.app.data.CategoryEntity
+import com.monelog.app.data.LocationEntity
 import com.monelog.app.data.RecurrenceEntity
 import com.monelog.app.data.TransactionEntity
 import kotlinx.serialization.SerialName
@@ -118,4 +119,31 @@ fun RecurrenceDto.toEntity() = RecurrenceEntity(
     id = id, name = name, description = description, price = price, currency = currency,
     categoryId = categoryId, start = start, repeatType = repeatType, repeatEvery = repeatEvery,
     endsType = endsType, occurrences = occurrences, endDate = endDate, updatedAt = clientUpdatedAt, deleted = deleted,
+)
+
+@Serializable
+data class LocationDto(
+    val id: String,
+    @SerialName("user_id") val userId: String? = null,
+    val latitude: Double,
+    val longitude: Double,
+    @SerialName("accuracy_m") val accuracy: Double? = null,
+    val approximate: Boolean = false,
+    @SerialName("country_code") val countryCode: String? = null,
+    val region: String? = null,
+    val city: String? = null,
+    @SerialName("place_source") val placeSource: String = "PENDING",
+    @SerialName("client_updated_at") val clientUpdatedAt: Long = 0,
+    val deleted: Boolean = false,
+    @SerialName("updated_at") val updatedAt: String? = null,
+)
+
+fun LocationEntity.toDto(userId: String) = LocationDto(
+    id, userId, latitude, longitude, accuracy, approximate, countryCode, region, city, placeSource, updatedAt, deleted, null,
+)
+
+fun LocationDto.toEntity() = LocationEntity(
+    id = id, latitude = latitude, longitude = longitude, accuracy = accuracy, approximate = approximate,
+    countryCode = countryCode, region = region, city = city, placeSource = placeSource,
+    updatedAt = clientUpdatedAt, deleted = deleted,
 )

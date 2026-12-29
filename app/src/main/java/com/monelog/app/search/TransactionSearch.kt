@@ -1,13 +1,15 @@
 package com.monelog.app.search
 
 import com.monelog.app.data.CategoryEntity
+import com.monelog.app.data.LocationEntity
 import com.monelog.app.data.TransactionEntity
+import com.monelog.app.location.PlaceKey
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
 
 /** One record ready to be searched; its text is folded once, not on every search. */
-class SearchRecord(val tx: TransactionEntity, val category: CategoryEntity?, parent: CategoryEntity?, val date: LocalDate) {
+class SearchRecord(val tx: TransactionEntity, val category: CategoryEntity?, parent: CategoryEntity?, val date: LocalDate, val location: LocationEntity? = null) {
     val isIncome = category?.isIncome ?: false
     internal val categoryIds = setOfNotNull(category?.id, parent?.id)
     internal val name = listOf(TextFold.fold(tx.name))
@@ -60,6 +62,7 @@ object TransactionSearch {
             if (query.categoryIds.isNotEmpty() && r.categoryIds.none { it in query.categoryIds }) return false
             if (r.categoryIds.any { it in query.excludeCategoryIds }) return false
             if (paidIn.isNotEmpty() && r.tx.currency.uppercase() !in paidIn) return false
+            if (!PlaceKey.matches(query.places, r.location?.place)) return false
             if (!words.all { it.matches(r) }) return false
             if (rules.isNotEmpty()) {
                 val pass = { (rule, value): Pair<TextRule, String> -> passes(r, rule, value) }

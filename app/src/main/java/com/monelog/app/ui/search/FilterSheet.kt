@@ -27,6 +27,8 @@ import com.monelog.app.data.CategoryEntity
 import com.monelog.app.search.*
 import com.monelog.app.ui.DateRangeDialog
 import com.monelog.app.ui.analytics.CategoryCheckRow
+import com.monelog.app.location.placesLabel
+import com.monelog.app.ui.location.PlaceFilterSheet
 import com.monelog.app.ui.theme.*
 import java.time.LocalDate
 import java.time.YearMonth
@@ -55,6 +57,7 @@ private val chip = RoundedCornerShape(14.dp)
 fun FilterSheet(vm: SearchViewModel, cats: List<CategoryEntity>, ui: SearchUi?, onDismiss: () -> Unit) {
     val q = vm.query
     var pickingCategories by remember { mutableStateOf(false) }
+    var pickingPlaces by remember { mutableStateOf(false) }
     // Bumped by Reset, so the amount boxes start over with it.
     var resets by remember { mutableIntStateOf(0) }
     ModalBottomSheet(
@@ -80,6 +83,14 @@ fun FilterSheet(vm: SearchViewModel, cats: List<CategoryEntity>, ui: SearchUi?, 
                 FilterChip(selected = on, onClick = { pickingCategories = true }, shape = chip,
                     label = { Text(if (on) categoryLabel(q.categoryIds, cats) else "Any Category") },
                     trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null) })
+            }
+            Section("Place") {
+                val on = q.places.isNotEmpty()
+                val places by vm.places.collectAsState()
+                FilterChip(selected = on, onClick = { pickingPlaces = true }, shape = chip,
+                    label = { Text(if (on) placesLabel(q.places, places) else "Anywhere") },
+                    trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null) })
+                if (pickingPlaces) PlaceFilterSheet(places, q.places, onDismiss = { pickingPlaces = false }) { set -> vm.update { it.copy(places = set) } }
             }
             Section("Paid In") {
                 val used by vm.usedCurrencies.collectAsState()

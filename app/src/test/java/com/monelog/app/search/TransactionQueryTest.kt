@@ -12,7 +12,7 @@ class TransactionQueryTest {
 
     @Test fun survivesJson() {
         val q = TransactionQuery("tea", listOf(TextRule(TextField.NOTE, TextOp.NOT_CONTAINS, "x")), MatchRules.ANY,
-            LocalDate.of(2026, 1, 1), LocalDate.of(2026, 2, 1), 1.0, 2.0, "EUR", RecordType.EXPENSE, setOf("id"), setOf("USD"), true,
+            LocalDate.of(2026, 1, 1), LocalDate.of(2026, 2, 1), 1.0, 2.0, "EUR", RecordType.EXPENSE, setOf("id"), setOf("USD"), setOf("ES", "none"), true,
             SortOrder.LOWEST_AMOUNT, 10, 5)
         assertEquals(q, TransactionQuery.fromJson(q.toJson()))
         assertEquals(TransactionQuery(), TransactionQuery.fromJson("{}"))

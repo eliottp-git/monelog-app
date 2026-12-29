@@ -19,3 +19,4 @@ On a second phone or after a reinstall, sign in with the same email and password
 `schema.sql` always holds the full, current schema. If your project was set up before a change, run the matching file in `migrations/` once in the SQL Editor:
 
 - `migrations/002_recurring.sql`: recurring expenses and income (adds the `recurrences` table and the `base_id` / `base_date` columns on `transactions`).
+- `migrations/003_locations.sql`: locations (adds the `transaction_locations` table; nothing else changes). Until it is run, everything else syncs as before and locations stay on the phone; they upload on the first sync after it.

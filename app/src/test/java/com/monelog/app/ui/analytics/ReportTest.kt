@@ -34,6 +34,15 @@ class ReportTest {
         assertEquals(1000.0, report().income.total["USD"]!!, 0.0)
     }
 
+    @Test fun aPlaceKeepsOnlyRecordsMadeThereAndStillListsTheOthers() {
+        val here = com.monelog.app.data.LocationEntity("x", 1.0, 1.0, countryCode = "ES", region = "Andalusia", city = "Granada")
+        val list = items.mapIndexed { i, it -> if (i == 1) it.copy(location = here) else it }
+        val r = buildReport(list, cats, Filters(places = setOf("ES/andalusia")), march(1), march(31), today, listOf("USD"))
+        assertEquals(20.0, r.expenses.total["USD"]!!, 0.0)
+        assertEquals(0, r.income.count)
+        assertEquals(listOf("Spain", "No Location"), r.places.map { it.name })
+    }
+
     @Test fun excludingOneKeepsTheRest() {
         val r = report(CategoryFilter.All.without("rent"))
         assertEquals(listOf("food", "fun", NO_CATEGORY), r.expenses.byCategory.map { it.key })

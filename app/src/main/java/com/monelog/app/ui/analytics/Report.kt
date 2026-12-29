@@ -1,7 +1,11 @@
 package com.monelog.app.ui.analytics
 
 import com.monelog.app.data.CategoryEntity
+import com.monelog.app.data.LocationEntity
 import com.monelog.app.data.TransactionEntity
+import com.monelog.app.location.PlaceKey
+import com.monelog.app.location.PlaceNode
+import com.monelog.app.location.placeTree
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
@@ -46,6 +50,8 @@ data class Filters(
     val categories: CategoryFilter = CategoryFilter.All,
     /** Empty = records in any currency. */
     val paidIn: Set<String> = emptySet(),
+    /** Places records were made in, as [PlaceKey]s; empty = anywhere. */
+    val places: Set<String> = emptySet(),
     /** Currency the figures are shown in; null = the main currency. */
     val showIn: String? = null,
     /** Count records dated after today. A period that is entirely in the future always does. */
@@ -66,6 +72,7 @@ data class Item(
     val category: CategoryEntity?,
     val date: LocalDate,
     val amounts: Map<String, Double>,
+    val location: LocationEntity? = null,
 ) {
     val isIncome get() = category?.isIncome ?: false
     val key get() = category?.id ?: NO_CATEGORY
@@ -125,6 +132,8 @@ data class Report(
     /** The whole period is after today. */
     val allUpcoming: Boolean,
     val availableCurrencies: List<String>,
+    /** Where the records of the period were made, whatever the place filter says. */
+    val places: List<PlaceNode>,
     /** Records without a category exist in this period. */
     val hasUncategorized: Boolean,
     val missingRates: Boolean,
@@ -172,7 +181,8 @@ fun buildReport(
     val allUpcoming = from > today
     val counted = f.includeUpcoming || allUpcoming
     val lastDay = if (counted) to else minOf(to, today)
-    val inCurrency = items.filter { f.paidIn.isEmpty() || it.tx.currency.uppercase() in f.paidIn }
+    val here = items.filter { PlaceKey.matches(f.places, it.location?.place) }
+    val inCurrency = here.filter { f.paidIn.isEmpty() || it.tx.currency.uppercase() in f.paidIn }
     val matching = inCurrency.filter { f.categories.shows(it.key) }
     val later = matching.filter { it.date > today }
     val picked = matching.filter { it.date <= lastDay }
@@ -211,6 +221,7 @@ fun buildReport(
         upcoming = Upcoming(later.size, later.filter { !it.isIncome }.sumOf { it.amounts[display] ?: 0.0 }, later.filter { it.isIncome }.sumOf { it.amounts[display] ?: 0.0 }),
         allUpcoming = allUpcoming,
         availableCurrencies = items.map { it.tx.currency.uppercase() }.distinct().sorted(),
+        places = placeTree(items.filter { it.date <= lastDay }.map { it.location?.place }),
         hasUncategorized = hasUncategorized,
         missingRates = missingRates,
     )

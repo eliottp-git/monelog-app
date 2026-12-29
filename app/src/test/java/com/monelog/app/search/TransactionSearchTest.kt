@@ -44,6 +44,15 @@ class TransactionSearchTest {
     private fun ids(q: TransactionQuery) = run(q).records.map { it.tx.id }.sorted().joinToString("")
     private fun rule(op: TextOp, value: String, field: TextField = TextField.ANY) = ids(TransactionQuery(textRules = listOf(TextRule(field, op, value))))
 
+    @Test fun placesKeepRecordsMadeInAnyOfThem() {
+        val spots = mapOf("1" to com.monelog.app.location.Place("ES", "Andalusia", "Granada"), "2" to com.monelog.app.location.Place("ES", "Madrid", "Madrid"), "3" to com.monelog.app.location.Place("JP", "Kyoto", "Kyoto"))
+        val placed = all.map { r -> SearchRecord(r.tx, r.category, null, r.date, spots[r.tx.id]?.let { com.monelog.app.data.LocationEntity(r.tx.id, 1.0, 1.0, countryCode = it.countryCode, region = it.region, city = it.city) }) }
+        fun at(vararg p: String) = TransactionSearch.run(TransactionQuery(places = p.toSet()), placed, listOf("USD"), today, fx).records.map { it.tx.id }.sorted().joinToString("")
+        assertEquals("12", at("ES"))
+        assertEquals("13", at("ES/andalusia/granada", "JP"))
+        assertEquals("457", at("none"))
+    }
+
     @Test fun emptyQueryIsEverythingUpToToday() = assertEquals("123457", ids(TransactionQuery()))
 
     @Test fun everyKeywordMustMatchInAnyOrderOrField() {

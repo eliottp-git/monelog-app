@@ -41,6 +41,7 @@ import com.monelog.app.ui.search.SearchScreen
 import com.monelog.app.ui.search.SearchViewModel
 import com.monelog.app.ui.settings.SettingsScreen
 import com.monelog.app.ui.theme.Bg
+import com.monelog.app.ui.location.LocationQuestion
 import com.monelog.app.ui.theme.MonelogTheme
 import java.time.LocalDate
 import java.time.YearMonth
@@ -56,6 +57,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             MonelogTheme {
                 val nav = rememberNavController()
+                LocationQuestion(services)
                 NavHost(nav, startDestination = "calendar") {
                     composable("calendar") {
                         val vm: CalendarViewModel = viewModel(factory = object : ViewModelProvider.Factory {
@@ -126,7 +128,7 @@ class MainActivity : ComponentActivity() {
                             @Suppress("UNCHECKED_CAST")
                             override fun <T : ViewModel> create(modelClass: Class<T>): T = SearchViewModel(services) as T
                         })
-                        SearchScreen(svm, onBack = { nav.popBackStack() }, onOpen = { nav.navigate("details/$it") })
+                        SearchScreen(services, svm, onBack = { nav.popBackStack() }, onOpen = { nav.navigate("details/$it") })
                     }
                     composable("settings") {
                         SettingsScreen(services, onBack = { nav.popBackStack() }, onCategories = { nav.navigate("categories") }, onAssistant = { nav.navigate("assistant-settings") })
@@ -155,11 +157,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        super.onStop()
+        // The position is only ever read while the app is on screen.
+        if (!isChangingConfigurations) (application as MonelogApp).services.capture.stop()
+    }
+
     override fun onResume() {
         super.onResume()
         val services = (application as MonelogApp).services
         // A new day may have brought recurring occurrences due.
-        services.scope.launch { services.repo.materializeDue() }
+        services.scope.launch { services.repo.materializeDue(); services.repo.nameLocations() }
         services.scheduler.requestSync(1)
     }
 }

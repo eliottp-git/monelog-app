@@ -161,6 +161,8 @@ class Assistant(
             Finding the answer:
             - Every figure you give must come from a tool result in this conversation. Never guess one, and never add up records yourself: ask a tool for the total.
             - The user chose the category names. When a question is about a topic such as food or transport, call list_categories first and use every category that fits. If none does, use keywords.
+            - When a question is about where something was bought or spent (a country, region or city), call list_places first and use the places input or group by place. Don't look for the place in keywords, and don't use a currency to stand for a country. If many matching records have no location, say so, as the figure may be too low.
+            - "Average coffee spend" and the like mean the average per record, unless the user says per day, week or month.
             - When the user names no period, use the current month for "how much" questions and all records for "when did I last" questions, and say which you used.
             - The current month, week or year is not over. Compare it with the same number of days of the earlier one.
             - Every amount from the tools is in $currency, converted at each record's own day's rate. Always answer in $currency, written like ${Money.format(1234.5, currency)}, whatever currency a record was entered in.

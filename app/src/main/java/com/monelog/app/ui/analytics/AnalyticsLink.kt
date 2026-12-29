@@ -23,6 +23,7 @@ fun analyticsFilters(q: TransactionQuery, today: LocalDate): Filters? {
             else -> CategoryFilter(q.excludeCategoryIds)
         },
         paidIn = q.currencies.mapTo(HashSet()) { it.uppercase() },
+        places = q.places,
         includeUpcoming = q.includeUpcoming,
     )
 }

@@ -5,6 +5,7 @@
     "type": {"type": "string", "enum": ["expense", "income", "all"], "description": "Which records count."},
     "categories": {"type": "array", "items": {"type": "string"}, "description": "Only records in any of these categories, by name as returned by list_categories. Subcategories are included."},
     "exclude_categories": {"type": "array", "items": {"type": "string"}, "description": "Leave out records in any of these categories, by name as returned by list_categories."},
+    "places": {"type": "array", "items": {"type": "string"}, "description": "Only records made in any of these places: a country, region or city as returned by list_places, such as \"Spain\" or \"Granada, Spain\". A country includes its regions and cities. \"No Location\" is the records without one. This is where the record was made, not a word in its name."},
     "keywords": {"type": "string", "description": "Words that must all appear somewhere in the record: its name, note, category or amount. Put a phrase in double quotes."},
     "text": {"type": "array", "items": {"type": "string"}, "description": "Only records whose name or note contains at least one of these texts, exactly as written apart from case and accents. Use this when the user asks for a word in the title, name, note or description."},
     "currencies": {"type": "array", "items": {"type": "string"}, "description": "Only records entered in any of these currencies, as three-letter codes."},
@@ -21,10 +22,16 @@
       "inputs": ["type"]
     },
     {
+      "name": "list_places",
+      "title": "Places",
+      "description": "Lists the countries, regions and cities where records were made, with their number of records, and how many records have no location. Call this before filtering by place, as names can be spelled differently.",
+      "inputs": []
+    },
+    {
       "name": "search_records",
       "title": "Records",
       "description": "Reads individual records: date, name, note, category and amount, with the count and total of every match. Use it to look something up yourself. When the user wants to see a list of records, use show_records instead.",
-      "inputs": ["from", "to", "type", "categories", "exclude_categories", "keywords", "text", "currencies", "min_amount", "max_amount", "include_upcoming"],
+      "inputs": ["from", "to", "type", "categories", "exclude_categories", "places", "keywords", "text", "currencies", "min_amount", "max_amount", "include_upcoming"],
       "own": {
         "sort": {"type": "string", "enum": ["newest", "oldest"], "description": "Default newest."},
         "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Records to return. Default 20."},
@@ -34,18 +41,18 @@
     {
       "name": "get_totals",
       "title": "Totals",
-      "description": "Adds up income and expenses over a period, with the net result and the average expense per day.",
-      "inputs": ["from", "to", "type", "categories", "exclude_categories", "keywords", "text", "currencies", "min_amount", "max_amount", "include_upcoming"]
+      "description": "Adds up income and expenses over a period, with the net result, the average expense per day and the average per expense record.",
+      "inputs": ["from", "to", "type", "categories", "exclude_categories", "places", "keywords", "text", "currencies", "min_amount", "max_amount", "include_upcoming"]
     },
     {
       "name": "get_breakdown",
       "title": "Breakdown",
-      "description": "Splits expenses (or income) into groups, biggest first: by category, by record name, or over time by day, week or month. Gives each group's total, number of records and share, and the average per group over time. Use it for questions like \"top 3 categories\".",
-      "inputs": ["from", "to", "categories", "exclude_categories", "keywords", "text", "currencies", "min_amount", "max_amount", "include_upcoming"],
+      "description": "Splits expenses (or income) into groups, biggest first: by category, by record name, by the country, region or city where the record was made, or over time by day, week or month. Gives each group's total, number of records, average per record and share, and the average per group over time. Use it for questions like \"top 3 categories\" or \"where did I buy this\".",
+      "inputs": ["from", "to", "categories", "exclude_categories", "places", "keywords", "text", "currencies", "min_amount", "max_amount", "include_upcoming"],
       "own": {
         "type": {"type": "string", "enum": ["expense", "income"], "description": "Default expense."},
-        "group_by": {"type": "string", "enum": ["category", "name", "day", "week", "month"], "description": "How to split. Weeks start on Monday."},
-        "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Groups to return by category or name, such as 3 for a top 3. Default 30. The rest is summed up."}
+        "group_by": {"type": "string", "enum": ["category", "name", "country", "region", "city", "day", "week", "month"], "description": "How to split. Weeks start on Monday."},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Groups to return by category, name or place, such as 3 for a top 3. Default 30. The rest is summed up."}
       },
       "required": ["group_by"]
     },
@@ -53,7 +60,7 @@
       "name": "compare_periods",
       "title": "Comparison",
       "description": "Compares expenses (or income) in one period with an earlier one: both totals, the change, and the categories that changed most. Choose periods of the same length; when the current month is not over, compare it with the same days of the other month.",
-      "inputs": ["from", "to", "categories", "exclude_categories", "keywords", "text", "currencies", "min_amount", "max_amount", "include_upcoming"],
+      "inputs": ["from", "to", "categories", "exclude_categories", "places", "keywords", "text", "currencies", "min_amount", "max_amount", "include_upcoming"],
       "own": {
         "type": {"type": "string", "enum": ["expense", "income"], "description": "Default expense."},
         "compare_from": {"type": "string", "description": "First day of the period to compare with, as yyyy-MM-dd."},
@@ -65,7 +72,7 @@
       "name": "get_top_records",
       "title": "Biggest records",
       "description": "Returns the biggest single expenses (or income), largest first. Use it for questions like \"what was my highest spend\".",
-      "inputs": ["from", "to", "categories", "exclude_categories", "keywords", "text", "currencies", "min_amount", "max_amount", "include_upcoming"],
+      "inputs": ["from", "to", "categories", "exclude_categories", "places", "keywords", "text", "currencies", "min_amount", "max_amount", "include_upcoming"],
       "own": {
         "type": {"type": "string", "enum": ["expense", "income"], "description": "Default expense."},
         "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Records to return. Default 10."}
@@ -76,7 +83,7 @@
       "title": "Record list",
       "app_only": true,
       "description": "Shows the user a scrollable list of every matching record under your answer; tapping one opens it. Use it whenever the user asks for a list of records, or to see, show or find them. Returns the count, the totals and the first few records.",
-      "inputs": ["title", "from", "to", "type", "categories", "exclude_categories", "keywords", "text", "currencies", "min_amount", "max_amount", "include_upcoming"],
+      "inputs": ["title", "from", "to", "type", "categories", "exclude_categories", "places", "keywords", "text", "currencies", "min_amount", "max_amount", "include_upcoming"],
       "own": {
         "sort": {"type": "string", "enum": ["newest", "oldest", "highest_amount", "lowest_amount"], "description": "Default newest."}
       },
@@ -87,7 +94,7 @@
       "title": "Chart",
       "app_only": true,
       "description": "Shows the user a chart over time under your answer, and returns the figures in it. Use it when the answer is about how something changes over time: a trend, an evolution, spending per day, week or month. Not for a single total or a ranking.",
-      "inputs": ["title", "from", "to", "categories", "exclude_categories", "keywords", "text", "currencies", "min_amount", "max_amount", "include_upcoming"],
+      "inputs": ["title", "from", "to", "categories", "exclude_categories", "places", "keywords", "text", "currencies", "min_amount", "max_amount", "include_upcoming"],
       "own": {
         "type": {"type": "string", "enum": ["expense", "income"], "description": "Default expense."},
         "group_by": {"type": "string", "enum": ["day", "week", "month"], "description": "One point per day (up to about a month), week (up to about four months) or month (longer)."},
@@ -100,7 +107,7 @@
       "title": "Analytics button",
       "app_only": true,
       "description": "Shows the user a button that opens the app's Analytics screen with these filters. That screen has totals, savings, a split by category, and charts over time. Use it after answering about where money went, a category or a whole period, when exploring further would help. Not needed after show_chart, which has its own button, and not for questions about words, amounts or single records, which Analytics can't filter by.",
-      "inputs": ["from", "to", "categories", "exclude_categories", "currencies", "include_upcoming"],
+      "inputs": ["from", "to", "categories", "exclude_categories", "places", "currencies", "include_upcoming"],
       "own": {"type": {"type": "string", "enum": ["expense", "income"], "description": "Default expense."}}
     }
   ]

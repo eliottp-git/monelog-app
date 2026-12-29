@@ -5,6 +5,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -33,6 +34,8 @@ import com.monelog.app.importer.Csv
 import com.monelog.app.sync.SupabaseException
 import com.monelog.app.ui.Money
 import com.monelog.app.ui.edit.CurrencyPicker
+import com.monelog.app.ui.location.LocationAnswer
+import com.monelog.app.ui.location.LocationExplanation
 import com.monelog.app.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -61,7 +64,9 @@ fun SettingsScreen(services: Services, onBack: () -> Unit, onCategories: () -> U
                 if (rows.isEmpty()) "No transactions found in that file." else {
                     val r = services.importer.importRows(rows, "csv")
                     services.scheduler.requestSync(0); services.prefetchAllRates()
-                    "Read ${r.transactions} rows (already-imported ones are skipped), ${r.categories} new categories."
+                    services.scope.launch { services.repo.nameLocations() }
+                    "Added ${r.transactions} records, ${r.categories} categories and ${r.locations} locations. ${r.skipped} rows were already in the app." +
+                        if (r.withoutPosition > 0) " ${r.withoutPosition} rows name a place without a latitude and longitude, so they have no location yet." else ""
                 }
             } catch (e: Exception) { "Import failed: ${e.message}" }
         }
@@ -171,6 +176,8 @@ fun SettingsScreen(services: Services, onBack: () -> Unit, onCategories: () -> U
                 }
             }
 
+            LocationSection(services) { message = it }
+
             Section("Cloud sync (Supabase)") {
                 // Sync status, moved here from the main screen.
                 val (icon, tint, label) = when {
@@ -198,7 +205,7 @@ fun SettingsScreen(services: Services, onBack: () -> Unit, onCategories: () -> U
             }
 
             Section("Data") {
-                Text("Import records from a CSV file. Rows you already have are skipped. Start from the template to see the columns.", color = Muted, fontSize = 13.sp)
+                Text("Import records from a CSV file. Records you already have are skipped. Start from the template to see the columns.", color = Muted, fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { pickCsv.launch(arrayOf("text/*", "text/csv", "text/comma-separated-values", "application/octet-stream")) }) {
                         Text("Import CSV")
@@ -206,7 +213,7 @@ fun SettingsScreen(services: Services, onBack: () -> Unit, onCategories: () -> U
                     TextButton(onClick = { saveTemplate.launch("monelog-template.csv") }) { Text("Get template") }
                 }
                 Spacer(Modifier.height(4.dp))
-                Text("Export all your records, or the ones between two dates, to a CSV file you can open in a spreadsheet or import again.", color = Muted, fontSize = 13.sp)
+                Text("Export all your records, or the ones between two dates, to a CSV file you can open in a spreadsheet or import again. Saved locations are included, with their exact position.", color = Muted, fontSize = 13.sp)
                 OutlinedButton(onClick = { pickingExport = true }) { Text("Export CSV") }
             }
             message?.let { m ->
@@ -228,6 +235,51 @@ fun SettingsScreen(services: Services, onBack: () -> Unit, onCategories: () -> U
             }
         }
     }
+}
+
+/** Turning locations on and off, and deleting them. */
+@Composable
+private fun LocationSection(services: Services, onMessage: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val on by services.prefs.locationsOn.collectAsStateWithLifecycle()
+    val saved by services.repo.locations.collectAsStateWithLifecycle(emptyMap())
+    val missing by services.prefs.locationTableMissing.collectAsStateWithLifecycle()
+    var explaining by remember { mutableStateOf(false) }
+    var blocked by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    Section("Location") {
+        Row(Modifier.toggleable(on == true, role = androidx.compose.ui.semantics.Role.Switch) { if (it) explaining = true else { services.capture.stop(); services.prefs.setLocationsOn(false) } },
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Add a location to new records")
+                Text("Only while the app is open. Records dated another day are left out.", color = Muted, fontSize = 12.sp)
+            }
+            Spacer(Modifier.width(8.dp))
+            Switch(checked = on == true, onCheckedChange = null)
+        }
+        if (blocked && on != true) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Android didn't allow it. You can change that in the app's permissions.", Modifier.weight(1f), color = ExpenseRed, fontSize = 13.sp)
+            TextButton(onClick = {
+                context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null)))
+            }) { Text("Open") }
+        }
+        Text("For past records, open Search, tap Select, pick the records and set where they were made.", color = Muted, fontSize = 13.sp)
+        if (missing && saved.isNotEmpty() && services.api.isSignedIn) Text(
+            "Locations are only on this phone: your Supabase project has no table for them yet. Run migrations/003_locations.sql in its SQL Editor, then sync. Everything else is backed up as usual.",
+            color = Color(0xFFFFB224), fontSize = 13.sp,
+        )
+        if (saved.isNotEmpty()) TextButton(onClick = { deleting = true }) { Text("Delete All Saved Locations (${saved.size})", color = ExpenseRed) }
+    }
+    if (explaining) LocationExplanation(services) { answer -> explaining = false; blocked = answer == LocationAnswer.REFUSED_BY_ANDROID }
+    if (deleting) AlertDialog(
+        onDismissRequest = { deleting = false }, title = { Text("Delete all saved locations?") },
+        text = { Text("The records stay. Their locations are erased from this phone now, and from the cloud copy at the next sync. This can't be undone.") },
+        confirmButton = {
+            TextButton(onClick = { deleting = false; scope.launch { val n = services.repo.deleteAllLocations(); onMessage(if (n == 1) "Deleted 1 location." else "Deleted $n locations.") } }) { Text("Delete All", color = ExpenseRed) }
+        },
+        dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancel") } },
+    )
 }
 
 /** Choose what to export: everything, or a date range. */

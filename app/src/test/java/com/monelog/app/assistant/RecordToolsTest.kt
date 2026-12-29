@@ -1,7 +1,11 @@
 package com.monelog.app.assistant
 
 import com.monelog.app.data.CategoryEntity
+import com.monelog.app.data.LocationEntity
+import com.monelog.app.data.PlaceSource
 import com.monelog.app.data.TransactionEntity
+import com.monelog.app.location.Place
+import com.monelog.app.location.placeTree
 import com.monelog.app.search.SearchRecord
 import com.monelog.app.search.TransactionQuery
 import com.monelog.app.search.TransactionSearch
@@ -15,6 +19,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -32,11 +37,12 @@ class RecordToolsTest {
     private val rent = cat("rent", "Rent")
     private val salary = cat("salary", "Salary", income = true)
 
-    private fun rec(id: String, name: String, date: String, price: Double, c: CategoryEntity?, cur: String = "THB", note: String? = null): SearchRecord {
+    private fun rec(id: String, name: String, date: String, price: Double, c: CategoryEntity?, cur: String = "THB", note: String? = null, place: Place? = null): SearchRecord {
         val d = LocalDate.parse(date)
         val tx = TransactionEntity(id = id, name = name, description = note, price = price, currency = cur, categoryId = c?.id,
             from = d.atTime(12, 0).toInstant(ZoneOffset.UTC).toEpochMilli(), completed = true)
-        return SearchRecord(tx, c, if (c?.parentCategoryId != null) food else null, d)
+        return SearchRecord(tx, c, if (c?.parentCategoryId != null) food else null, d,
+            place?.let { LocationEntity(id, 0.0, 0.0).named(it, PlaceSource.LOOKUP) })
     }
 
     private val all = listOf(
@@ -51,10 +57,24 @@ class RecordToolsTest {
         rec("9", "Token", "2026-06-04", 5.0, food, cur = "XXX"),
     )
 
+    private val placed = listOf(
+        rec("a", "Espresso", "2026-06-15", 100.0, coffee, place = Place("IT", "Veneto", "Venice")),
+        rec("b", "Latte", "2026-06-14", 50.0, coffee, place = Place("IT", "Veneto", "Venice")),
+        rec("c", "Pasta", "2026-06-15", 400.0, food, place = Place("IT", "Lazio", "Rome")),
+        rec("d", "Tapas", "2026-06-15", 300.0, food, place = Place("ES", "Andalusia", "Granada")),
+        rec("e", "Lunch", "2026-06-15", 70.0, food, place = Place("NI", "Granada", "Granada")),
+        rec("f", "Bagel", "2026-06-13", 90.0, food, place = Place("US", "New York", "New York")),
+        rec("g", "Museum", "2026-06-13", 60.0, null, place = Place("US", "New York", "Buffalo")),
+        rec("h", "Peach", "2026-06-13", 10.0, food, place = Place("US", "Georgia", "Atlanta")),
+        rec("i", "Khinkali", "2026-06-13", 20.0, food, place = Place("GE", "Tbilisi", "Tbilisi")),
+    )
+    private var records = all
+
     /** 1 USD = 32 THB; nothing is known about XXX. */
     private val source = object : RecordSource {
-        override suspend fun search(query: TransactionQuery) = TransactionSearch.run(query, all, listOf("THB"), today(), converter)
+        override suspend fun search(query: TransactionQuery) = TransactionSearch.run(query, records, listOf("THB"), today(), converter)
         override suspend fun categories() = listOf(food, coffee, rent, salary)
+        override suspend fun places() = placeTree(records.map { it.location?.place })
         override val mainCurrency = "THB"
         override val converter = TransactionSearch.Converter { a, from, to, _ ->
             when { from == to -> a; from == "USD" && to == "THB" -> a * 32; from == "THB" && to == "USD" -> a / 32; else -> null }
@@ -73,7 +93,7 @@ class RecordToolsTest {
     private fun JsonObject.notes() = (get("notes") as? JsonArray).orEmpty().joinToString { it.jsonPrimitive.content }
 
     @Test fun everyToolIsDescribedAndRuns() {
-        assertEquals(listOf("list_categories", "search_records", "get_totals", "get_breakdown", "compare_periods", "get_top_records",
+        assertEquals(listOf("list_categories", "list_places", "search_records", "get_totals", "get_breakdown", "compare_periods", "get_top_records",
             "show_records", "show_chart", "show_analytics_button"), definitions.map { it.name })
         val required = mapOf("get_breakdown" to """{"group_by":"month"}""",
             "compare_periods" to """{"from":"2026-06-01","to":"2026-06-15","compare_from":"2026-05-01","compare_to":"2026-05-15"}""",
@@ -86,7 +106,7 @@ class RecordToolsTest {
                 val value = schema["enum"]?.jsonArray?.first()?.toString() ?: when (schema.text("type")) {
                     "integer", "number" -> "1"
                     "boolean" -> "true"
-                    "array" -> when (i) { "categories" -> """["Food"]"""; "exclude_categories" -> """["Rent"]"""; "text" -> """["latte"]"""; else -> """["THB"]""" }
+                    "array" -> when (i) { "categories" -> """["Food"]"""; "exclude_categories" -> """["Rent"]"""; "text" -> """["latte"]"""; "places" -> """["No Location"]"""; else -> """["THB"]""" }
                     else -> when (i) { "keywords" -> "\"latte\""; "title" -> "\"T\""; else -> "\"2026-06-01\"" }
                 }
                 val base = required[d.name]?.let { kotlinx.serialization.json.Json.parseToJsonElement(it).jsonObject }.orEmpty()
@@ -117,6 +137,47 @@ class RecordToolsTest {
         assertEquals("Food", list.list("categories").single { it.text("name") == "Café" }.text("parent"))
         assertEquals("1", list.text("records_without_category"))
         assertEquals(listOf("Salary"), run("list_categories", """{"type":"income"}""").list("categories").map { it.text("name") })
+    }
+
+    @Test fun placesGoByNameAndSayWhatMayBeMissing() {
+        records = all + placed
+        // "How much did I spend in Italy today?"
+        val today = run("get_totals", """{"places":["italy"],"from":"2026-06-15","to":"2026-06-15","type":"expense"}""")
+        assertEquals("500.00", today.text("expenses"))
+        assertEquals(listOf("Italy"), today.getValue("places").jsonArray.map { it.jsonPrimitive.content })
+        assertFalse(today.notes(), "no location" in today.notes())
+        // "How much was my average coffee spend in Venice?"
+        val coffee = run("get_totals", """{"places":["Venice"],"categories":["Café"],"type":"expense"}""")
+        assertEquals("75.00", coffee.text("average_per_expense_record"))
+        assertTrue(coffee.notes(), "2 more records match everything but have no location" in coffee.notes())
+        assertEquals("2", run("get_totals", """{"places":["Rome","ES"],"type":"expense"}""").text("expense_records"))
+
+        // One name, several places.
+        fun names(p: String) = run("search_records", """{"places":["$p"]}""").let { it.text("error") ?: it.list("records").joinToString { r -> r.text("name")!! } }
+        assertTrue(names("Granada"), names("Granada").let { "more than one" in it && "Granada, Andalusia, Spain" in it && "Granada, Nicaragua" in it })
+        assertEquals("Tapas", names("Granada, Spain"))
+        assertEquals("Bagel", names("New York"))
+        assertEquals(setOf("Bagel", "Museum"), names("New York, United States").split(", ").toSet())
+        assertTrue(names("Georgia"), "GE (the country)" in names("Georgia"))
+        assertEquals("Khinkali", names("GE"))
+        assertEquals("Peach", names("Georgia, United States"))
+        assertTrue(names("Paris"), "list_places" in names("Paris"))
+
+        val list = run("list_places")
+        assertEquals("9", list.text("records_without_location"))
+        assertEquals("country 3", list.list("places").single { it.text("name") == "Italy" }.let { it.text("level") + " " + it.text("records") })
+        val cities = run("get_breakdown", """{"group_by":"city","categories":["Café"]}""").list("groups")
+        assertEquals(listOf("No Location null 220.00", "Venice Veneto, Italy 150.00"), cities.map { "${it.text("city")} ${it.text("parent")} ${it.text("total")}" })
+        assertEquals("Italy", run("get_breakdown", """{"group_by":"country","from":"2026-06-14"}""").list("groups").first().text("country"))
+        // A card and Analytics carry the same filter.
+        val card = card("show_analytics_button", """{"places":["Venice"]}""") as AnswerCard.Analytics
+        assertEquals(setOf("IT/veneto/venice"), analyticsFilters(card.query, source.today())!!.places)
+    }
+
+    @Test fun placesAreOnlySentWhenAskedFor() {
+        records = placed
+        val sent = listOf("search_records", "get_totals", "get_top_records").joinToString { run(it).toString() } + run("show_records", """{"title":"T"}""")
+        assertFalse(sent, listOf("Venice", "Italy", "latitude").any { it in sent })
     }
 
     @Test fun searchPagesAndShowsAmountsAsEntered() {
