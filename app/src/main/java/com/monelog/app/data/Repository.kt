@@ -2,11 +2,15 @@ package com.monelog.app.data
 
 import androidx.room.withTransaction
 import com.monelog.app.fx.FxRepository
+import com.monelog.app.location.PlaceLookup
+import com.monelog.app.sync.SyncManager
 import com.monelog.app.sync.SyncScheduler
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.IOException
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -27,6 +31,7 @@ class Repository(
     private val scheduler: SyncScheduler,
     private val fx: FxRepository,
     private val prefs: Prefs,
+    private val lookup: PlaceLookup? = null,
 ) {
     private val zone: ZoneId get() = ZoneId.systemDefault()
     private val materializeLock = Mutex()
@@ -54,7 +59,10 @@ class Repository(
     fun earliest() = db.transactions().observeEarliest()
     fun latest() = db.transactions().observeLatest()
     val usedCurrencies: Flow<List<String>> = db.transactions().observeCurrencies()
-    val pendingCount: Flow<Int> = db.outbox().observeCount()
+    /** Changes waiting to upload, leaving out locations while the cloud has no table for them. */
+    val pendingCount: Flow<Int> = combine(db.outbox().observeCount(), db.outbox().observeCountOf(SyncManager.LOCATIONS), prefs.locationTableMissing) { all, places, missing ->
+        if (missing) all - places else all
+    }
 
     /** Saved records as CSV (all, or between two dates inclusive), in the format the importer reads. */
     suspend fun exportCsv(from: java.time.LocalDate? = null, to: java.time.LocalDate? = null): Pair<String, Int> {
@@ -115,6 +123,7 @@ class Repository(
         db.withTransaction {
             db.transactions().upsert(listOf(t.copy(updatedAt = System.currentTimeMillis())))
             db.outbox().enqueue(listOf(OutboxEntry(tableName = "transactions", rowId = t.id)))
+            if (t.deleted) eraseLocations(listOf(t.id))
         }
         scheduler.requestSync()
     }
@@ -135,6 +144,7 @@ class Repository(
             if (rows.isNotEmpty()) {
                 db.transactions().upsert(rows.map { it.copy(updatedAt = now) })
                 db.outbox().enqueue(rows.map { OutboxEntry(tableName = "transactions", rowId = it.id) })
+                eraseLocations(rows.filter { it.deleted }.map { it.id })
             }
         }
     }
@@ -255,6 +265,84 @@ class Repository(
         val t = loadTransaction(id) ?: return
         if (t.id.startsWith("v:")) return deleteOccurrence(t, following = false)
         saveTransaction(t.copy(deleted = true))
+    }
+
+    // ---------- Locations ----------
+
+    /** Every saved location, by record id. */
+    val locations: Flow<Map<String, LocationEntity>> = db.locations().observeAll().map { l -> l.associateBy { it.id } }
+    fun location(id: String) = db.locations().observe(id)
+    suspend fun getLocation(id: String) = db.locations().get(id)
+    /** The one saved last, as the likely area for the next. */
+    suspend fun lastLocation(): LocationEntity? = db.locations().all().maxByOrNull { it.updatedAt }
+
+    private suspend fun writeLocations(rows: List<LocationEntity>) {
+        if (rows.isEmpty()) return
+        val now = System.currentTimeMillis()
+        // In steps, as SQLite takes only so many values at once.
+        rows.chunked(500).forEach { part ->
+            db.locations().upsert(part.map { it.copy(updatedAt = now) })
+            db.outbox().enqueue(part.map { OutboxEntry(tableName = SyncManager.LOCATIONS, rowId = it.id) })
+        }
+    }
+
+    private suspend fun eraseLocations(ids: List<String>) =
+        ids.chunked(500).forEach { part -> writeLocations(db.locations().getAll(part).filter { !it.deleted }.map { it.erased() }) }
+
+    /**
+     * Gives each record of [ids] the position and place of [location], or none when it is null.
+     * Returns what they had before, for [restoreLocations].
+     */
+    suspend fun setLocations(ids: Collection<String>, location: LocationEntity?): Map<String, LocationEntity?> {
+        val before = db.withTransaction {
+            val had = ids.chunked(500).flatMap { db.locations().getAll(it) }.filter { !it.deleted }.associateBy { it.id }
+            if (location == null) eraseLocations(had.keys.toList()) else writeLocations(ids.map { location.copy(id = it, deleted = false) })
+            ids.associateWith { had[it] }
+        }
+        scheduler.requestSync()
+        return before
+    }
+
+    /** Undoes [setLocations]. */
+    suspend fun restoreLocations(before: Map<String, LocationEntity?>) {
+        db.withTransaction {
+            writeLocations(before.values.filterNotNull())
+            eraseLocations(before.filterValues { it == null }.keys.toList())
+        }
+        scheduler.requestSync()
+    }
+
+    /** Removes every location, here and (at the next sync) in the cloud. Returns how many there were. */
+    suspend fun deleteAllLocations(): Int {
+        val n = db.withTransaction { db.locations().all().also { l -> writeLocations(l.map { it.erased() }) }.size }
+        scheduler.requestSync(0)
+        return n
+    }
+
+    private val namingLock = Mutex()
+
+    /** Looks up the place of every location that has no name yet. What fails now is tried again next time. */
+    suspend fun nameLocations() {
+        val lookup = lookup ?: return
+        namingLock.withLock {
+            var changed = false
+            try {
+                // Records assigned together share a position, which is looked up once.
+                for ((at, same) in db.locations().unnamed().groupBy { it.latitude to it.longitude }) {
+                    val place = lookup.nameOf(at.first, at.second)
+                    db.withTransaction {
+                        // Unless it was moved, named or removed in the meantime.
+                        val rows = same.map { it.id }.chunked(500).flatMap { db.locations().getAll(it) }
+                            .filter { !it.deleted && it.placeSource == PlaceSource.PENDING && it.latitude == at.first && it.longitude == at.second }
+                        writeLocations(rows.map { it.named(place, PlaceSource.LOOKUP) })
+                    }
+                    changed = true
+                }
+            } catch (e: IOException) {
+                // Offline, or the lookup is busy.
+            }
+            if (changed) scheduler.requestSync()
+        }
     }
 
     suspend fun setPaid(id: String, paid: Boolean) {

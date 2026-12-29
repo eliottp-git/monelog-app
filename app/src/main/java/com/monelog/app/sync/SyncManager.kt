@@ -72,11 +72,12 @@ class SyncManager(
         if (prefs.pendingDefaultCategories.isNotEmpty()) beforeFirstPush(cloudCategoryIds())
         val pushed = push()
         val counts = tables.associateWith { pull(it) }
-        val pulled = counts.values.sum()
+        val (sentPlaces, receivedPlaces) = syncLocations()
+        val pulled = counts.values.sum() + receivedPlaces
         afterPull(counts["categories"] ?: 0)
         prefs.setSyncStatus(
             "Last synced ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date())}" +
-                " · sent $pushed, received $pulled"
+                " · sent ${pushed + sentPlaces}, received $pulled"
         )
     }
 
@@ -85,11 +86,37 @@ class SyncManager(
         return api.json.decodeFromString(ListSerializer(CategoryDto.serializer()), text).map { it.id }.toSet()
     }
 
+    /**
+     * Locations go last and on their own: a Supabase project where migration 003 was not run has no
+     * table for them. Everything else still syncs then, and the locations wait on the phone.
+     */
+    private suspend fun syncLocations(): Pair<Int, Int> = try {
+        val sent = pushLocations()
+        (sent to pull(LOCATIONS)).also { prefs.setLocationTableMissing(false) }
+    } catch (e: SupabaseException) {
+        if (e.code != 404) throw e
+        prefs.setLocationTableMissing(true)
+        0 to 0
+    }
+
+    private suspend fun pushLocations(): Int {
+        val uid = prefs.userId ?: return 0
+        var total = 0
+        while (true) {
+            val entries = db.outbox().nextOf(LOCATIONS, 500)
+            if (entries.isEmpty()) return total
+            val rows = db.locations().getAll(entries.map { it.rowId }).map { it.toDto(uid) }
+            api.upsert(LOCATIONS, api.json.encodeToString(ListSerializer(LocationDto.serializer()), rows), insertOnly = false)
+            db.outbox().remove(entries.map { it.seq })
+            total += entries.size
+        }
+    }
+
     private suspend fun push(): Int {
         val uid = prefs.userId ?: return 0
         var total = 0
         while (true) {
-            val batch = db.outbox().next(500)
+            val batch = db.outbox().nextExcept(LOCATIONS, 500)
             if (batch.isEmpty()) break
             // Categories and rules first so transactions never point at something the server lacks.
             for (table in tables) {
@@ -142,6 +169,12 @@ class SyncManager(
                     rows.mapNotNull { it.updatedAt }.maxOrNull()?.let { if (it > maxSeen) maxSeen = it }
                     db.withTransaction { db.recurrences().upsert(rows.filter { it.id !in pending }.map { it.toEntity() }) }
                 }
+                LOCATIONS -> {
+                    val rows = api.json.decodeFromString(ListSerializer(LocationDto.serializer()), text)
+                    n = rows.size
+                    rows.mapNotNull { it.updatedAt }.maxOrNull()?.let { if (it > maxSeen) maxSeen = it }
+                    db.withTransaction { db.locations().upsert(rows.filter { it.id !in pending }.map { it.toEntity() }) }
+                }
                 else -> {
                     val rows = api.json.decodeFromString(ListSerializer(TransactionDto.serializer()), text)
                     n = rows.size
@@ -155,5 +188,9 @@ class SyncManager(
         }
         prefs.setLastPull(table, maxSeen)
         return count
+    }
+
+    companion object {
+        const val LOCATIONS = "transaction_locations"
     }
 }

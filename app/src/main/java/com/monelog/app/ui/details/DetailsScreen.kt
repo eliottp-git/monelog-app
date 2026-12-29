@@ -27,6 +27,8 @@ import com.monelog.app.Services
 import com.monelog.app.data.Recurrence
 import com.monelog.app.ui.CategoryIcons
 import com.monelog.app.ui.Money
+import com.monelog.app.ui.location.placeText
+import com.monelog.app.ui.location.precisionText
 import com.monelog.app.ui.theme.*
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -39,6 +41,7 @@ import java.util.Locale
 @Composable
 fun DetailsScreen(services: Services, id: String, onBack: () -> Unit, onEdit: () -> Unit) {
     val tx by services.repo.transaction(id).collectAsStateWithLifecycle(null)
+    val place by remember(id) { services.repo.location(com.monelog.app.data.Recurrence.savedId(id)) }.collectAsStateWithLifecycle(null)
     val cats by services.repo.categories.collectAsStateWithLifecycle(emptyList())
     val main by services.prefs.mainCurrency.collectAsStateWithLifecycle()
     val shown by services.prefs.shownCurrencies.collectAsStateWithLifecycle()
@@ -119,6 +122,15 @@ fun DetailsScreen(services: Services, id: String, onBack: () -> Unit, onEdit: ()
             Row {
                 Text("Date", color = Muted); Spacer(Modifier.weight(1f))
                 Text(dt.format(DateTimeFormatter.ofPattern("dd MMMM yyyy HH:mm", Locale.US)))
+            }
+            place?.let { l ->
+                Row {
+                    Text("Location", color = Muted); Spacer(Modifier.width(24.dp))
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                        Text(placeText(l), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                        Text(precisionText(l), color = Muted, fontSize = 12.sp)
+                    }
+                }
             }
             rule?.takeIf { !it.deleted }?.let { r ->
                 Row(verticalAlignment = Alignment.CenterVertically) {

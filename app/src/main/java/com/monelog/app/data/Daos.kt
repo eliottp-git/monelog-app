@@ -98,11 +98,18 @@ interface CategoryDao {
 
 @Dao
 interface OutboxDao {
-    @Query("SELECT * FROM outbox ORDER BY seq ASC LIMIT :limit")
-    suspend fun next(limit: Int): List<OutboxEntry>
+    /** The oldest entries of every table but [except]. */
+    @Query("SELECT * FROM outbox WHERE table_name <> :except ORDER BY seq ASC LIMIT :limit")
+    suspend fun nextExcept(except: String, limit: Int): List<OutboxEntry>
+
+    @Query("SELECT * FROM outbox WHERE table_name = :table ORDER BY seq ASC LIMIT :limit")
+    suspend fun nextOf(table: String, limit: Int): List<OutboxEntry>
 
     @Query("SELECT COUNT(*) FROM outbox")
     fun observeCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM outbox WHERE table_name = :table")
+    fun observeCountOf(table: String): Flow<Int>
 
     /** Local edits waiting to go up; insert-only rows are left out so the server copy wins. */
     @Query("SELECT row_id FROM outbox WHERE table_name = :table AND insert_only = 0")

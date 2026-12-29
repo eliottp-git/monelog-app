@@ -42,8 +42,8 @@ android {
         applicationId = "com.monelog.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.3.1"
+        versionCode = 5
+        versionName = "0.4.0"
         val sbUrl = if (publicBuild) "" else localProps.getProperty("supabase.url", "")
         val sbKey = if (publicBuild) "" else localProps.getProperty("supabase.key", "")
         buildConfigField("String", "SUPABASE_URL", "\"$sbUrl\"")
@@ -62,8 +62,13 @@ android {
         }
     }
 
+    // The map library is native code: only for phones, and compressed, as it would otherwise double the
+    // size of the app. Debug builds also run on Intel emulators.
+    packaging.jniLibs.useLegacyPackaging = true
     buildTypes {
+        debug { ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") } }
         release {
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
             optimization { enable = false }
             if (releaseStore != null) signingConfig = signingConfigs.getByName("release")
         }
@@ -107,6 +112,7 @@ dependencies {
     ksp(libs.room.compiler)
     implementation(libs.work.runtime.ktx)
     implementation(libs.okhttp)
+    implementation(libs.maplibre)
     implementation(libs.kotlinx.serialization.json)
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)

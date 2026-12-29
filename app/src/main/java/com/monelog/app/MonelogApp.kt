@@ -13,6 +13,11 @@ import com.monelog.app.data.Prefs
 import com.monelog.app.data.Repository
 import com.monelog.app.fx.FxRepository
 import com.monelog.app.importer.HistoryImporter
+import com.monelog.app.location.AndroidPlaceLookup
+import com.monelog.app.location.LocationCapture
+import com.monelog.app.location.PhonePosition
+import com.monelog.app.location.PlaceLookup
+import com.monelog.app.location.PositionSource
 import com.monelog.app.search.SearchService
 import com.monelog.app.sync.SupabaseApi
 import com.monelog.app.sync.SyncManager
@@ -40,18 +45,22 @@ class Services(
     app: Application,
     val http: OkHttpClient = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build(),
     vault: KeyVault = KeystoreVault(),
+    val placeLookup: PlaceLookup = AndroidPlaceLookup(app),
+    val position: PositionSource = PhonePosition(app),
 ) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val prefs = Prefs(app)
     val db = AppDatabase.build(app)
     val fx = FxRepository(db.fx(), http, scope)
     val scheduler = SyncScheduler(app)
-    val repo = Repository(db, scheduler, fx, prefs)
+    val repo = Repository(db, scheduler, fx, prefs, placeLookup)
+    val capture = LocationCapture(scope, position)
     val search = SearchService(repo, fx, prefs)
     val api = SupabaseApi(http, prefs)
     val sync = SyncManager(db, api, prefs, beforeFirstPush = repo::settleDefaultCategories, afterPull = { cats ->
         if (cats == 0) repo.ensureDefaultCategories()
         repo.materializeDue()
+        repo.nameLocations()
     })
     val importer = HistoryImporter(app, db)
     val chatApi = ChatApi(http)

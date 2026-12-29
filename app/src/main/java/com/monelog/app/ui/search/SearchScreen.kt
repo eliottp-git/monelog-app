@@ -1,5 +1,11 @@
 package com.monelog.app.ui.search
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.Role
+import com.monelog.app.search.SearchRecord
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -36,7 +42,13 @@ import com.monelog.app.search.SortOrder
 import com.monelog.app.search.TransactionQuery
 import com.monelog.app.ui.Money
 import com.monelog.app.ui.SearchField
+import com.monelog.app.Services
+import com.monelog.app.data.LocationEntity
+import com.monelog.app.location.placesLabel
 import com.monelog.app.ui.calendar.TransactionRow
+import com.monelog.app.ui.location.LocationPicker
+import com.monelog.app.ui.location.placeText
+import kotlinx.coroutines.launch
 import com.monelog.app.ui.theme.*
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -54,7 +66,7 @@ internal val SortOrder.label
     }
 
 @Composable
-fun SearchScreen(vm: SearchViewModel, onBack: () -> Unit, onOpen: (id: String) -> Unit) {
+fun SearchScreen(services: Services, vm: SearchViewModel, onBack: () -> Unit, onOpen: (id: String) -> Unit) {
     val q = vm.query
     val ui by vm.ui.collectAsStateWithLifecycle()
     val cats by vm.categories.collectAsStateWithLifecycle()
@@ -62,6 +74,15 @@ fun SearchScreen(vm: SearchViewModel, onBack: () -> Unit, onOpen: (id: String) -
     val started = q.keywords.isNotBlank() || q.filterCount > 0
     val list = rememberLazyListState()
     val focusManager = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    val selected = vm.selected
+    var pickingPlace by remember { mutableStateOf(false) }
+    /** Waiting for a yes; the location is null to remove the ones there are. */
+    var confirming by remember { mutableStateOf<BatchChange?>(null) }
+    BackHandler(selected != null && !pickingPlace) { vm.select(null) }
+    // Records picked and since left out by another search are not changed unseen.
+    LaunchedEffect(q) { if (vm.selected != null) vm.select(emptySet()) }
 
     // The keyboard opens with the screen, but not again when coming back from a record.
     val focus = remember { FocusRequester() }
@@ -74,10 +95,13 @@ fun SearchScreen(vm: SearchViewModel, onBack: () -> Unit, onOpen: (id: String) -
     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) focusManager.clearFocus() }
 
     Surface(color = Bg, contentColor = Color(0xFFF2F2F7)) {
+        Box {
         Column(
             Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF2E2450), Bg), endY = 700f)).statusBarsPadding(),
         ) {
-            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (selected != null) SelectionBar(selected.size, vm.selectable(), onSelect = vm::select, onSet = { pickingPlace = true },
+                onRemove = { confirming = BatchChange(vm.picked(), null) }, onClose = { vm.select(null) })
+            else Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 SearchField(q.keywords, { t -> vm.update { it.copy(keywords = t) } }, "Search records",
                     Modifier.weight(1f).focusRequester(focus), hint = "Name, note, category or amount")
@@ -89,9 +113,14 @@ fun SearchScreen(vm: SearchViewModel, onBack: () -> Unit, onOpen: (id: String) -
                 u == null -> Unit
                 else -> LazyColumn(
                     state = list, modifier = Modifier.fillMaxSize().imePadding(),
-                    contentPadding = WindowInsets.navigationBars.add(WindowInsets(bottom = 24.dp)).asPaddingValues(),
+                    contentPadding = WindowInsets.navigationBars.add(WindowInsets(bottom = 88.dp)).asPaddingValues(),
                 ) {
-                    item(key = "summary") { Summary(u) }
+                    item(key = "summary") {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) { Summary(u) }
+                            if (selected == null && u.result.count > 0) TextButton(onClick = { focusManager.clearFocus(); vm.select(emptySet()) }) { Text("Select") }
+                        }
+                    }
                     if (u.result.hiddenUpcoming > 0) item(key = "upcoming") {
                         TextButton(onClick = { vm.update { it.copy(includeUpcoming = true) } }, modifier = Modifier.padding(horizontal = 4.dp)) {
                             Text("Show ${u.result.hiddenUpcoming} upcoming")
@@ -101,14 +130,73 @@ fun SearchScreen(vm: SearchViewModel, onBack: () -> Unit, onOpen: (id: String) -
                     u.groups.forEach { g ->
                         if (g.title != null) item(key = "d${g.title}") { DayTitle(g.title) }
                         items(g.rows, key = { it.tx.id }) { row ->
-                            TransactionRow(row, showDate = g.title == null) { onOpen(row.tx.id) }
+                            val id = row.tx.id
+                            when {
+                                selected == null -> TransactionRow(row, showDate = g.title == null) { onOpen(id) }
+                                id.startsWith("v:") -> Box(Modifier.alpha(0.4f)) { TransactionRow(row, showDate = g.title == null) { } }
+                                else -> Row(Modifier.toggleable(id in selected, role = Role.Checkbox) { vm.toggle(id) }, verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(id in selected, onCheckedChange = null, modifier = Modifier.padding(start = 18.dp, end = 2.dp))
+                                    TransactionRow(row, showDate = g.title == null) { vm.toggle(id) }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding())
+        }
+    }
+    if (pickingPlace) LocationPicker(services, null, "Use for ${countLabel(vm.picked().size)}", onClose = { pickingPlace = false },
+        onPick = { l -> pickingPlace = false; confirming = BatchChange(vm.picked(), l) })
+    confirming?.let { c ->
+        val had = c.records.count { it.location != null }
+        val n = countLabel(if (c.location == null) had else c.records.size).lowercase()
+        AlertDialog(
+            onDismissRequest = { confirming = null }, containerColor = Surface1,
+            title = { Text(if (c.location == null) "Remove the location of $n?" else "Set the location of $n?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (c.location != null) Text(placeText(c.location), fontWeight = FontWeight.SemiBold)
+                    if (c.location != null && had > 0) Text(if (had == 1) "1 of them already has a location, which is replaced." else "$had of them already have a location, which is replaced.")
+                    Text("Nothing else about the records changes.", color = Muted, fontSize = 13.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = c.location != null || had > 0, onClick = {
+                    confirming = null
+                    scope.launch {
+                        val undo = vm.setLocation(c.records.filter { c.location != null || it.location != null }.map { it.tx.id }, c.location)
+                        vm.select(null)
+                        val done = if (c.location == null) "Location removed from $n" else "Location set for $n"
+                        if (snackbar.showSnackbar(done, "Undo", withDismissAction = true, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) undo()
+                    }
+                }) { Text(if (c.location == null) "Remove" else "Set") }
+            },
+            dismissButton = { TextButton(onClick = { confirming = null }) { Text("Cancel") } },
+        )
     }
     if (filtersOpen) FilterSheet(vm, cats, ui, onDismiss = { filtersOpen = false; vm.dropBlankRules() })
+}
+
+/** A location (null = none) to give to [records]. */
+private class BatchChange(val records: List<SearchRecord>, val location: LocationEntity?)
+
+/** Takes the place of the search field while records are being picked. */
+@Composable
+private fun SelectionBar(count: Int, all: Set<String>, onSelect: (Set<String>) -> Unit, onSet: () -> Unit, onRemove: () -> Unit, onClose: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Stop selecting") }
+            Text(if (count == 0) "Select Records" else "%,d Selected".format(Locale.US, count), Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            val everything = count > 0 && count == all.size
+            TextButton(onClick = { onSelect(if (everything) emptySet() else all) }, enabled = all.isNotEmpty()) { Text(if (everything) "Unselect All" else "Select All") }
+        }
+        Row(Modifier.padding(start = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onSet, enabled = count > 0) { Icon(Icons.Filled.Place, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Set Location") }
+            OutlinedButton(onClick = onRemove, enabled = count > 0) { Text("Remove Location") }
+        }
+    }
 }
 
 @Composable
@@ -189,6 +277,7 @@ private fun FilterBar(q: TransactionQuery, cats: List<CategoryEntity>, vm: Searc
         }
         if (q.categoryIds.isNotEmpty()) active(categoryLabel(q.categoryIds, cats)) { it.copy(categoryIds = emptySet()) }
         if (q.currencies.isNotEmpty()) active("Paid in ${q.currencies.sorted().joinToString(", ")}") { it.copy(currencies = emptySet()) }
+        if (q.places.isNotEmpty()) active(placesLabel(q.places, vm.places.collectAsStateWithLifecycle().value)) { it.copy(places = emptySet()) }
         if (q.includeUpcoming) active("Upcoming included") { it.copy(includeUpcoming = false) }
     }
 }

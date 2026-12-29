@@ -357,5 +357,6 @@ class ChatTestApp : MonelogApp() {
             override fun decrypt(stored: String) = stored.reversed()
         }
         services = Services(this, OkHttpClient.Builder().addInterceptor(model).build(), vault)
+        services.prefs.setLocationsOn(false)
     }
 }

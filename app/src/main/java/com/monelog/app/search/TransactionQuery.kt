@@ -37,6 +37,8 @@ data class TransactionQuery(
     @SerialName("category_ids") val categoryIds: Set<String> = emptySet(),
     /** Currencies the record was entered in; empty = any. */
     val currencies: Set<String> = emptySet(),
+    /** Places the record was made in, as [com.monelog.app.location.PlaceKey]s: "ES", "ES/andalusia", "none" for no location. Any of them; empty = anywhere. */
+    val places: Set<String> = emptySet(),
     /** Also return records after today, including repeats that have not happened yet. */
     @SerialName("include_upcoming") val includeUpcoming: Boolean = false,
     val sort: SortOrder = SortOrder.NEWEST,

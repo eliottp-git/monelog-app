@@ -47,6 +47,9 @@ import com.monelog.app.data.CategoryEntity
 import com.monelog.app.ui.CategoryIcons
 import com.monelog.app.ui.DateRangeDialog
 import com.monelog.app.ui.Money
+import com.monelog.app.location.PlaceNode
+import com.monelog.app.location.placesLabel
+import com.monelog.app.ui.location.PlaceFilterSheet
 import com.monelog.app.ui.theme.*
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -65,7 +68,8 @@ fun AnalyticsScreen(vm: AnalyticsViewModel, startIncome: Boolean = false, onBack
     val hidden by vm.hidden.collectAsStateWithLifecycle()
     var sheet by remember { mutableStateOf<String?>(null) }
     var side by rememberSaveable { mutableStateOf(startIncome) } // false = expenses, true = income
-    val filtered = f.categories != CategoryFilter.All
+    val filtered = f.categories != CategoryFilter.All || f.places.isNotEmpty()
+    var mapOpen by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -80,7 +84,7 @@ fun AnalyticsScreen(vm: AnalyticsViewModel, startIncome: Boolean = false, onBack
                 )
                 // Outside the list, so the way back to everything is in reach from any chart.
                 AnimatedVisibility(filtered, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                    FilterBanner(f.categories, cats, onEdit = { sheet = "cat" }, onClear = { vm.setCategories(CategoryFilter.All) })
+                    FilterBanner(describe(f, cats, report?.places.orEmpty()), filtered, onEdit = { sheet = if (f.categories != CategoryFilter.All) "cat" else "place" }, onClear = vm::clearFilters)
                 }
             }
         },
@@ -89,7 +93,7 @@ fun AnalyticsScreen(vm: AnalyticsViewModel, startIncome: Boolean = false, onBack
             item(key = "filters") {
                 Column {
                     PeriodBar(f) { p -> vm.update { it.withPeriod(p) } }
-                    FilterRow(f, cats, report, onCategories = { sheet = "cat" }, onCurrency = { sheet = "cur" })
+                    FilterRow(f, cats, report, onCategories = { sheet = "cat" }, onPlaces = { sheet = "place" }, onCurrency = { sheet = "cur" })
                 }
             }
             val r = report
@@ -128,7 +132,8 @@ fun AnalyticsScreen(vm: AnalyticsViewModel, startIncome: Boolean = false, onBack
                         Insights(r, sd, income)
                         ByTime(r, sd, word, color)
                         if (filtered) RecordsCard(r, sd, onOpen)
-                        ByCategory(r, sd, word, filtered, onOnly = { vm.setCategories(CategoryFilter.only(it)) },
+                        MapCard(sd, word) { mapOpen = true }
+                        ByCategory(r, sd, word, f.categories != CategoryFilter.All, onOnly = { vm.setCategories(CategoryFilter.only(it)) },
                             onExclude = { vm.setCategories(f.categories.without(it)) }, onClear = { vm.setCategories(CategoryFilter.All) })
                         ByTimeAndCategory(r, sd, word, hidden, vm::setHidden)
                         TimeSeries(r, sd, word, hidden, vm::setHidden)
@@ -138,7 +143,17 @@ fun AnalyticsScreen(vm: AnalyticsViewModel, startIncome: Boolean = false, onBack
         }
     }
 
+    val shown = report
+    if (mapOpen && shown != null) {
+        val income = if (shown.showsExpenses == shown.showsIncome) side else shown.showsIncome
+        FullMap(shown, if (income) shown.income else shown.expenses, if (income) "Income" else "Expenses", filters = {
+            PeriodBar(f) { p -> vm.update { it.withPeriod(p) } }
+            FilterRow(f, cats, report, onCategories = { sheet = "cat" }, onPlaces = { sheet = "place" }, onCurrency = { sheet = "cur" })
+        }, onClose = { mapOpen = false }, onOpen = onOpen)
+    }
+
     when (sheet) {
+        "place" -> PlaceFilterSheet(report?.places.orEmpty(), f.places, onDismiss = { sheet = null }, onApply = vm::setPlaces)
         "cat" -> CategoryFilterSheet(cats, f.categories, report?.hasUncategorized == true, onDismiss = { sheet = null }, onApply = vm::setCategories)
         "cur" -> CurrencySheet(report, f, onDismiss = { sheet = null }) { nf -> vm.update { nf } }
     }
@@ -220,18 +235,23 @@ private fun describe(c: CategoryFilter, cats: List<CategoryEntity>): String {
     }
 }
 
+/** Everything the figures are filtered by. */
+private fun describe(f: Filters, cats: List<CategoryEntity>, places: List<PlaceNode>) = listOfNotNull(
+    describe(f.categories, cats).takeIf { f.categories != CategoryFilter.All }, placesLabel(f.places, places).takeIf { f.places.isNotEmpty() },
+).joinToString(" · ")
+
 /** Says that the figures are filtered, and undoes it. */
 @Composable
-private fun FilterBanner(c: CategoryFilter, cats: List<CategoryEntity>, onEdit: () -> Unit, onClear: () -> Unit) {
+private fun FilterBanner(text: String, on: Boolean, onEdit: () -> Unit, onClear: () -> Unit) {
     // Keeps its text while it folds away.
-    var last by remember { mutableStateOf(c) }
-    if (c != CategoryFilter.All) last = c
+    var last by remember { mutableStateOf(text) }
+    if (on) last = text
     Surface(onClick = onEdit, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 8.dp), shape = RoundedCornerShape(14.dp),
         color = Accent.copy(alpha = 0.25f), contentColor = OnCard) {
         Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.FilterAlt, null, Modifier.size(18.dp), tint = Accent)
             Spacer(Modifier.width(8.dp))
-            Text(describe(last, cats), Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(last, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             TextButton(onClick = onClear) {
                 Icon(Icons.Filled.Close, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Clear Filter")
             }
@@ -240,12 +260,16 @@ private fun FilterBanner(c: CategoryFilter, cats: List<CategoryEntity>, onEdit: 
 }
 
 @Composable
-private fun FilterRow(f: Filters, cats: List<CategoryEntity>, r: Report?, onCategories: () -> Unit, onCurrency: () -> Unit) {
+private fun FilterRow(f: Filters, cats: List<CategoryEntity>, r: Report?, onCategories: () -> Unit, onPlaces: () -> Unit, onCurrency: () -> Unit) {
     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         AssistChip(onClick = onCategories, label = { Text(describe(f.categories, cats), Modifier.animateContentSize()) },
             leadingIcon = { Icon(Icons.Filled.Category, null, Modifier.size(18.dp)) },
             trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null) }, shape = RoundedCornerShape(14.dp),
             colors = if (f.categories != CategoryFilter.All) AssistChipDefaults.assistChipColors(containerColor = Accent.copy(alpha = 0.25f)) else AssistChipDefaults.assistChipColors())
+        AssistChip(onClick = onPlaces, label = { Text(if (f.places.isEmpty()) "Anywhere" else placesLabel(f.places, r?.places.orEmpty()), Modifier.animateContentSize()) },
+            leadingIcon = { Icon(Icons.Filled.Place, null, Modifier.size(18.dp)) },
+            trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null) }, shape = RoundedCornerShape(14.dp),
+            colors = if (f.places.isNotEmpty()) AssistChipDefaults.assistChipColors(containerColor = Accent.copy(alpha = 0.25f)) else AssistChipDefaults.assistChipColors())
         val curLabel = (r?.display ?: f.showIn ?: "") + if (f.paidIn.isNotEmpty()) " · Paid In ${f.paidIn.joinToString(", ")}" else ""
         AssistChip(onClick = onCurrency, label = { Text(curLabel.ifBlank { "Currency" }) },
             leadingIcon = { Icon(Icons.Filled.CurrencyExchange, null, Modifier.size(18.dp)) },

@@ -75,6 +75,9 @@ object Recurrence {
     fun parseVirtual(id: String): Pair<String, LocalDate>? =
         if (id.startsWith("v:")) id.removePrefix("v:").split(":").takeIf { it.size == 2 }?.let { it[0] to LocalDate.parse(it[1]) } else null
 
+    /** The id [id] is saved under, once it is. */
+    fun savedId(id: String): String = parseVirtual(id)?.let { (rule, date) -> occurrenceId(rule, date) } ?: id
+
     fun startDate(r: RecurrenceEntity): LocalDate = Instant.ofEpochMilli(r.start).atZone(zone).toLocalDate()
     fun time(r: RecurrenceEntity): LocalTime = Instant.ofEpochMilli(r.start).atZone(zone).toLocalTime()
 

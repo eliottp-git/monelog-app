@@ -190,8 +190,10 @@ class AnalyticsFlowTest {
 /** The app without its startup work, which needs a network. */
 class TestApp : MonelogApp() {
     override fun onCreate() {}
-    fun start() {
+    fun start(build: () -> com.monelog.app.Services = { com.monelog.app.Services(this) }) {
         WorkManagerTestInitHelper.initializeTestWorkManager(this)
-        services = com.monelog.app.Services(this)
+        services = build()
+        // Answered before, so the question is not in the way.
+        services.prefs.setLocationsOn(false)
     }
 }

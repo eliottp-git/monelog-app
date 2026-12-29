@@ -24,6 +24,7 @@ All fields are optional, and every one that is set must match. `{}` finds every 
 | `category_ids` | Any of these categories, subcategories included. To go by name, use a text rule on `category`. |
 | `exclude_category_ids` | Leave out these categories, subcategories included |
 | `currencies` | Entered in any of these currencies |
+| `places` | Made in any of these places: a country (`ES`), a region (`ES/andalusia`) or a city (`ES/andalusia/granada`), names in lower case with letters and digits only. `none` is records without a location. |
 | `include_upcoming` | Also return records after today, including repeats that have not happened yet. Default `false`; the result says how many were left out. |
 | `sort` | `newest` (default), `oldest`, `highest_amount`, `lowest_amount` (amounts compared in the main currency) |
 | `limit`, `offset` | One page of matches. The count and totals always cover every match. |

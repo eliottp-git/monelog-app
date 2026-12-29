@@ -7,6 +7,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.monelog.app.Services
+import com.monelog.app.data.LocationEntity
+import com.monelog.app.search.SearchRecord
+import kotlinx.coroutines.launch
 import com.monelog.app.search.MatchRules
 import com.monelog.app.search.RecordType
 import com.monelog.app.search.SearchResult
@@ -48,6 +51,29 @@ class SearchViewModel(private val s: Services) : ViewModel() {
 
     fun update(block: (TransactionQuery) -> TransactionQuery) { query = block(query) }
 
+    /** Every place that records were made in, for the filter. */
+    val places = s.search.places.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Records picked to change together; null when not picking. */
+    var selected by mutableStateOf<Set<String>?>(null)
+        private set
+
+    fun select(ids: Set<String>?) { selected = ids }
+    fun toggle(id: String) { selected = selected.orEmpty().let { if (id in it) it - id else it + id } }
+
+    /** Matches that can be picked: repeats that have not happened yet have no saved record to change. */
+    fun selectable(): Set<String> = ui.value?.result?.records.orEmpty().map { it.tx.id }.filterNot { it.startsWith("v:") }.toSet()
+
+    /** The picked records that still match, as a changed search may have left some out. */
+    fun picked(): List<SearchRecord> = selected.orEmpty().let { ids -> ui.value?.result?.records.orEmpty().filter { it.tx.id in ids } }
+
+    /** Sets or (with null) removes the location of the picked records, and returns how to undo it. */
+    suspend fun setLocation(ids: List<String>, l: LocationEntity?): suspend () -> Unit {
+        val before = s.repo.setLocations(ids, l)
+        s.scope.launch { s.repo.nameLocations() }
+        return { s.repo.restoreLocations(before) }
+    }
+
     fun clearFilters() = update { TransactionQuery(keywords = it.keywords, sort = it.sort) }
 
     /** Rules left empty when the filter sheet closes are dropped. */
@@ -61,5 +87,5 @@ class SearchViewModel(private val s: Services) : ViewModel() {
 val TransactionQuery.filterCount: Int
     get() = textRules.count { !it.isBlank } + listOf(
         from != null || to != null, minAmount != null || maxAmount != null, type != RecordType.ALL,
-        categoryIds.isNotEmpty(), currencies.isNotEmpty(), includeUpcoming,
+        categoryIds.isNotEmpty(), currencies.isNotEmpty(), places.isNotEmpty(), includeUpcoming,
     ).count { it }

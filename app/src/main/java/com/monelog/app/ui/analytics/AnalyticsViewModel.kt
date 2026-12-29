@@ -52,7 +52,7 @@ class AnalyticsViewModel(private val repo: Repository, private val fx: FxReposit
         .flatMapLatest { r ->
             val start = r.first.atStartOfDay(zone).toInstant().toEpochMilli()
             val end = r.second.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-            combine(repo.transactionsBetween(start, end), repo.rules, repo.baseKeys) { saved, rules, keys ->
+            combine(repo.transactionsBetween(start, end), repo.rules, repo.baseKeys, repo.locations) { saved, rules, keys, places ->
                 val tomorrow = LocalDate.now().plusDays(1)
                 // Repeats after today have no saved row yet, so they come from their rule.
                 val generated = if (r.second < tomorrow) emptyList() else {
@@ -63,13 +63,13 @@ class AnalyticsViewModel(private val repo: Repository, private val fx: FxReposit
                             .map { Recurrence.occurrence(rule, it, Recurrence.virtualId(rule.id, it)) }
                     }
                 }
-                r to saved + generated
+                Triple(r, saved + generated, places)
             }
         }
 
     val report: StateFlow<Report?> = combine(
         records, repo.categories, filters, fx.version, combine(prefs.mainCurrency, prefs.shownCurrencies) { m, sh -> (listOf(m) + sh).distinct() },
-    ) { (range, list), cats, f, _, shown ->
+    ) { (range, list, places), cats, f, _, shown ->
         val byId = cats.associateBy { it.id }
         val display = f.showIn?.takeIf { it in shown } ?: shown.first()
         val currencies = listOf(display) + shown.filter { it != display }
@@ -78,7 +78,7 @@ class AnalyticsViewModel(private val repo: Repository, private val fx: FxReposit
             val date = dayOf(t)
             Item(t, t.categoryId?.let { byId[it] }, date, currencies.associateWith { c ->
                 fx.convert(t.price, t.currency, c, date) ?: run { missing = true; 0.0 }
-            })
+            }, places[t.id])
         }
         buildReport(items, cats, f, range.first, range.second, LocalDate.now(), currencies, missing)
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -90,6 +90,10 @@ class AnalyticsViewModel(private val repo: Repository, private val fx: FxReposit
         hidden.value = emptySet()
         update { it.copy(categories = c) }
     }
+
+    fun setPlaces(keys: Set<String>) { hidden.value = emptySet(); update { it.copy(places = keys) } }
+
+    fun clearFilters() { hidden.value = emptySet(); update { it.copy(categories = CategoryFilter.All, places = emptySet()) } }
 
     fun setHidden(keys: Set<String>) { hidden.value = keys }
 }
