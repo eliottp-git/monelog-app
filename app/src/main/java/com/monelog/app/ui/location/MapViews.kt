@@ -2,6 +2,10 @@ package com.monelog.app.ui.location
 
 import android.content.Intent
 import android.graphics.RectF
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -23,6 +27,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.monelog.app.ui.theme.*
+import kotlinx.coroutines.delay
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -48,6 +53,9 @@ private const val STYLE = "https://tiles.openfreemap.org/styles/fiord"
 private const val BLANK = """{"version":8,"sources":{},"layers":[{"id":"background","type":"background","paint":{"background-color":"#1B1B24"}}]}"""
 private const val COPYRIGHT = "https://www.openstreetmap.org/copyright"
 const val MAX_ZOOM = 17.0
+/** How long the map may take to appear, in milliseconds. A map saved on the phone needs far less than the first. */
+private const val OFFLINE_WAIT = 3_000L
+private const val ONLINE_WAIT = 15_000L
 
 /** The map itself. [onStyle] runs each time its look has loaded; what was drawn before is gone then. [overlay] goes on top. */
 @Composable
@@ -70,7 +78,39 @@ fun BaseMap(modifier: Modifier = Modifier, interactive: Boolean = true, start: C
         Box(modifier.background(Surface2), contentAlignment = Alignment.Center) { Text("The map isn't available on this phone", color = Muted, fontSize = 13.sp) }
         return
     }
-    fun load(m: MapLibreMap) { failed = false; m.setStyle(Style.Builder().fromUri(STYLE)) { styled(m, it, false) } }
+    val connection = remember { context.getSystemService(ConnectivityManager::class.java) }
+    /** The number of the try that is on; zero once the map has loaded or was given up on. */
+    var loading by remember { mutableIntStateOf(0) }
+    var tries by remember { mutableIntStateOf(0) }
+    var offline by remember { mutableStateOf(false) }
+    fun load(m: MapLibreMap) {
+        failed = false
+        loading = ++tries
+        m.setStyle(Style.Builder().fromUri(STYLE)) { loading = 0; styled(m, it, false) }
+    }
+    fun giveUp() {
+        val m = map ?: return
+        if (failed) return
+        failed = true
+        loading = 0
+        offline = connection.activeNetwork == null
+        m.setStyle(Style.Builder().fromJson(BLANK)) { styled(m, it, true) }
+    }
+    // Without a connection the library reports no failure and waits, so a map that isn't saved on the phone would stay empty.
+    LaunchedEffect(loading) {
+        if (loading == 0) return@LaunchedEffect
+        delay(if (connection.activeNetwork == null) OFFLINE_WAIT else ONLINE_WAIT)
+        giveUp()
+    }
+    // Loads by itself once there is a connection again. A failure with one is left to Try Again.
+    if (failed && offline) DisposableEffect(connection) {
+        val main = Handler(Looper.getMainLooper())
+        val back = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { main.post { if (failed && offline) map?.let(::load) } }
+        }
+        connection.registerDefaultNetworkCallback(back)
+        onDispose { connection.unregisterNetworkCallback(back); main.removeCallbacksAndMessages(null) }
+    }
     DisposableEffect(view, lifecycle) {
         var state = Lifecycle.State.CREATED
         val observer = LifecycleEventObserver { _, e ->
@@ -84,9 +124,7 @@ fun BaseMap(modifier: Modifier = Modifier, interactive: Boolean = true, start: C
             state = e.targetState
         }
         lifecycle.addObserver(observer)
-        view.addOnDidFailLoadingMapListener {
-            if (!failed) { failed = true; map?.let { m -> m.setStyle(Style.Builder().fromJson(BLANK)) { styled(m, it, true) } } }
-        }
+        view.addOnDidFailLoadingMapListener { giveUp() }
         view.getMapAsync { m ->
             map = m
             m.uiSettings.setAllGesturesEnabled(interactive)
