@@ -34,6 +34,7 @@ import com.monelog.app.importer.Csv
 import com.monelog.app.sync.SupabaseException
 import com.monelog.app.ui.Money
 import com.monelog.app.ui.edit.CurrencyPicker
+import com.monelog.app.ui.location.LocationAnswer
 import com.monelog.app.ui.location.LocationExplanation
 import com.monelog.app.ui.theme.*
 import kotlinx.coroutines.Dispatchers
@@ -63,7 +64,9 @@ fun SettingsScreen(services: Services, onBack: () -> Unit, onCategories: () -> U
                 if (rows.isEmpty()) "No transactions found in that file." else {
                     val r = services.importer.importRows(rows, "csv")
                     services.scheduler.requestSync(0); services.prefetchAllRates()
-                    "Read ${r.transactions} rows (already-imported ones are skipped), ${r.categories} new categories."
+                    services.scope.launch { services.repo.nameLocations() }
+                    "Read ${r.transactions} rows (already-imported ones are skipped), ${r.categories} new categories, ${r.locations} new locations." +
+                        if (r.withoutPosition > 0) " ${r.withoutPosition} rows name a place without a latitude and longitude, so they have no location yet." else ""
                 }
             } catch (e: Exception) { "Import failed: ${e.message}" }
         }
@@ -210,7 +213,7 @@ fun SettingsScreen(services: Services, onBack: () -> Unit, onCategories: () -> U
                     TextButton(onClick = { saveTemplate.launch("monelog-template.csv") }) { Text("Get template") }
                 }
                 Spacer(Modifier.height(4.dp))
-                Text("Export all your records, or the ones between two dates, to a CSV file you can open in a spreadsheet or import again.", color = Muted, fontSize = 13.sp)
+                Text("Export all your records, or the ones between two dates, to a CSV file you can open in a spreadsheet or import again. Saved locations are included, with their exact position.", color = Muted, fontSize = 13.sp)
                 OutlinedButton(onClick = { pickingExport = true }) { Text("Export CSV") }
             }
             message?.let { m ->
@@ -268,7 +271,7 @@ private fun LocationSection(services: Services, onMessage: (String) -> Unit) {
         )
         if (saved.isNotEmpty()) TextButton(onClick = { deleting = true }) { Text("Delete All Saved Locations (${saved.size})", color = ExpenseRed) }
     }
-    if (explaining) LocationExplanation(services) { turnedOn -> explaining = false; blocked = !turnedOn && !services.position.allowed }
+    if (explaining) LocationExplanation(services) { answer -> explaining = false; blocked = answer == LocationAnswer.REFUSED_BY_ANDROID }
     if (deleting) AlertDialog(
         onDismissRequest = { deleting = false }, title = { Text("Delete all saved locations?") },
         text = { Text("The records stay. Their locations are erased from this phone now, and from the cloud copy at the next sync. This can't be undone.") },

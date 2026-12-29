@@ -105,8 +105,10 @@ class SyncManager(
         while (true) {
             val entries = db.outbox().nextOf(LOCATIONS, 500)
             if (entries.isEmpty()) return total
-            val rows = db.locations().getAll(entries.map { it.rowId }).map { it.toDto(uid) }
-            api.upsert(LOCATIONS, api.json.encodeToString(ListSerializer(LocationDto.serializer()), rows), insertOnly = false)
+            entries.groupBy { it.insertOnly }.forEach { (insertOnly, some) ->
+                val rows = db.locations().getAll(some.map { it.rowId }).map { it.toDto(uid) }
+                api.upsert(LOCATIONS, api.json.encodeToString(ListSerializer(LocationDto.serializer()), rows), insertOnly)
+            }
             db.outbox().remove(entries.map { it.seq })
             total += entries.size
         }

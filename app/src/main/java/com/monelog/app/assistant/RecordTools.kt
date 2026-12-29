@@ -4,6 +4,9 @@ import com.monelog.app.data.CategoryEntity
 import com.monelog.app.data.Prefs
 import com.monelog.app.data.Repository
 import com.monelog.app.fx.FxRepository
+import com.monelog.app.location.Place
+import com.monelog.app.location.PlaceKey
+import com.monelog.app.location.PlaceNode
 import com.monelog.app.search.InvalidQueryException
 import com.monelog.app.search.LocalDateSerializer
 import com.monelog.app.search.MatchRules
@@ -53,6 +56,8 @@ sealed interface AnswerCard {
 interface RecordSource {
     suspend fun search(query: TransactionQuery): SearchResult
     suspend fun categories(): List<CategoryEntity>
+    /** The countries, regions and cities that records were made in. */
+    suspend fun places(): List<PlaceNode>
     val mainCurrency: String
     val converter: TransactionSearch.Converter
     fun today(): LocalDate = LocalDate.now()
@@ -64,6 +69,7 @@ class PhoneRecords(
 ) : RecordSource {
     override suspend fun search(query: TransactionQuery) = search.search(query)
     override suspend fun categories() = repo.categories.first()
+    override suspend fun places() = search.places.first()
     override val mainCurrency get() = prefs.mainCurrency.value
     override val converter = TransactionSearch.Converter(fx::convert)
 }
@@ -84,6 +90,7 @@ class RecordTools(val definitions: List<ToolDefinition>, private val source: Rec
         val a = parse(definition, arguments)
         when (name) {
             "list_categories" -> Outcome(listCategories(a))
+            "list_places" -> Outcome(listPlaces())
             "search_records" -> Outcome(searchRecords(a))
             "get_totals" -> Outcome(totals(a))
             "get_breakdown" -> Outcome(breakdown(a))
@@ -114,6 +121,7 @@ class RecordTools(val definitions: List<ToolDefinition>, private val source: Rec
         val keywords: String = "",
         val text: List<String> = emptyList(),
         val currencies: List<String> = emptyList(),
+        val places: List<String> = emptyList(),
         @SerialName("min_amount") val minAmount: Double? = null,
         @SerialName("max_amount") val maxAmount: Double? = null,
         @SerialName("include_upcoming") val includeUpcoming: Boolean = false,
@@ -129,6 +137,9 @@ class RecordTools(val definitions: List<ToolDefinition>, private val source: Rec
     private enum class GroupBy {
         @SerialName("category") CATEGORY, @SerialName("name") NAME,
         @SerialName("day") DAY, @SerialName("week") WEEK, @SerialName("month") MONTH,
+        @SerialName("country") COUNTRY, @SerialName("region") REGION, @SerialName("city") CITY;
+
+        val isTime get() = this == DAY || this == WEEK || this == MONTH
     }
 
     private fun parse(definition: ToolDefinition, arguments: String): Inputs {
@@ -148,13 +159,16 @@ class RecordTools(val definitions: List<ToolDefinition>, private val source: Rec
     }
 
     /** The records an input asks for, each with its amount in one currency. */
-    private inner class Found(val a: Inputs, val from: LocalDate?, val to: LocalDate?, val currency: String, val query: TransactionQuery, val result: SearchResult) {
+    private inner class Found(val a: Inputs, val from: LocalDate?, val to: LocalDate?, val currency: String, val query: TransactionQuery, val result: SearchResult,
+        val places: List<String>, val withoutLocation: Int) {
         val today = source.today()
         private val amounts = result.records.associateWith { r ->
             source.converter.convert(r.tx.price, r.tx.currency, currency, r.date)
         }
         fun amount(r: SearchRecord): Double? = amounts[r]
         fun total(records: Collection<SearchRecord> = result.records) = records.sumOf { amount(it) ?: 0.0 }
+        /** Per record, not per day; null when there is nothing to average. */
+        fun average(records: Collection<SearchRecord>) = records.mapNotNull { amount(it) }.takeIf { it.isNotEmpty() }?.average()
         val records get() = result.records
 
         /** First and last day the figures cover: what was asked, else from the first record to today. */
@@ -171,6 +185,7 @@ class RecordTools(val definitions: List<ToolDefinition>, private val source: Rec
             put("from", firstDay?.toString())
             put("to", lastDay?.toString())
             put("days", days)
+            if (places.isNotEmpty()) put("places", JsonArray(places.map(::JsonPrimitive)))
             notes()
         }
 
@@ -178,6 +193,7 @@ class RecordTools(val definitions: List<ToolDefinition>, private val source: Rec
             val notes = buildList {
                 if (to != null && to > today && !a.includeUpcoming) add("The period runs past today ($today), so it is not over yet")
                 if (result.hiddenUpcoming > 0) add("${result.hiddenUpcoming} matching records dated after today are left out")
+                if (withoutLocation > 0) add("$withoutLocation more records match everything but have no location saved, so they may be from there too and are not counted")
                 val unknown = amounts.values.count { it == null }
                 // An amount limit leaves out records that cannot be compared, so they are not counted here.
                 if (unknown > 0) add("$unknown records have no known exchange rate and are missing from the amounts")
@@ -189,7 +205,10 @@ class RecordTools(val definitions: List<ToolDefinition>, private val source: Rec
 
     private suspend fun find(a: Inputs, defaultType: RecordType, from: LocalDate? = a.from, to: LocalDate? = a.to): Found {
         val query = query(a, defaultType, from, to)
-        return Found(a, from, to, source.mainCurrency, query, source.search(query))
+        val places = findPlaces(a.places)
+        val withoutLocation = if (places.isEmpty() || PlaceKey.NO_LOCATION in query.places) 0
+        else source.search(query.copy(places = setOf(PlaceKey.NO_LOCATION))).records.size
+        return Found(a, from, to, source.mainCurrency, query, source.search(query), places.map { it.label }, withoutLocation)
     }
 
     private suspend fun query(a: Inputs, defaultType: RecordType, from: LocalDate? = a.from, to: LocalDate? = a.to): TransactionQuery {
@@ -201,6 +220,7 @@ class RecordTools(val definitions: List<ToolDefinition>, private val source: Rec
             keywords = a.keywords, from = from, to = to, type = a.type ?: defaultType,
             minAmount = a.minAmount, maxAmount = a.maxAmount,
             amountCurrency = source.mainCurrency, categoryIds = categoryIds(a.categories), excludeCategoryIds = categoryIds(a.excludeCategories), currencies = a.currencies.toSet(),
+            places = findPlaces(a.places).mapTo(LinkedHashSet()) { it.node.key },
             includeUpcoming = a.includeUpcoming, sort = a.sort,
         ).also { it.requireValid() }
     }
@@ -215,6 +235,56 @@ class RecordTools(val definitions: List<ToolDefinition>, private val source: Rec
                     "To look for a word in names and notes, use keywords."
             )
         }.flatMapTo(HashSet()) { c -> categories.filter { it.parentCategoryId == c.id }.map { it.id } + c.id }
+    }
+
+    /** A place with the ones around it, the closest first. */
+    private class FoundPlace(val node: PlaceNode, val around: List<PlaceNode>) {
+        val label get() = (listOf(node) + around).joinToString(", ") { it.name }
+        val level get() = when (node.key.count { it == '/' }) { 2 -> "city"; 1 -> "region"; else -> "country" }
+        fun isCalled(name: String) = PlaceKey.fold(node.name) == name || (around.isEmpty() && node.key.lowercase() == name)
+    }
+
+    private suspend fun allPlaces(): List<FoundPlace> {
+        fun List<PlaceNode>.all(around: List<PlaceNode>): List<FoundPlace> =
+            flatMap { n -> listOf(FoundPlace(n, around)) + n.children.all(listOf(n) + around) }
+        return source.places().all(emptyList())
+    }
+
+    /** Places by name: "Spain", "Granada", or "Granada, Spain" to tell two apart. */
+    private suspend fun findPlaces(names: List<String>): List<FoundPlace> {
+        if (names.isEmpty()) return emptyList()
+        val all = allPlaces()
+        return names.map { name ->
+            val parts = name.split(',').map { PlaceKey.fold(it) }.filter { it.isNotEmpty() }
+            val hits = all.filter { p ->
+                var around = p.around.map { PlaceKey.fold(it.name) }
+                parts.isNotEmpty() && p.isCalled(parts[0]) && parts.drop(1).all { part ->
+                    val i = around.indexOf(part)
+                    (i >= 0).also { if (it) around = around.drop(i + 1) }
+                }
+            }
+            // New York is a city inside a region of the same name: the full name tells which, else the city is meant.
+            val exact = hits.filter { it.around.size == parts.size - 1 }
+            val inner = hits.filter { h -> hits.none { h.node in it.around } }
+            when {
+                hits.isEmpty() -> throw ToolInputException(
+                    "No record has a location in \"$name\". Call list_places for the places there are, as names can be spelled differently.")
+                inner.size == 1 -> exact.singleOrNull() ?: inner.single()
+                parts.size > 1 && exact.size == 1 -> exact.single()
+                else -> throw ToolInputException("There is more than one \"$name\": " + inner.joinToString("; ") { if (it.around.isEmpty()) "${it.node.key} (the country)" else it.label } + ". Give one of these, or ask the user which one.")
+            }
+        }.distinctBy { it.node.key }
+    }
+
+    private suspend fun listPlaces(): JsonObject {
+        val all = allPlaces()
+        val (places, rest) = all.partition { it.node.key != PlaceKey.NO_LOCATION && it.node.key != PlaceKey.UNNAMED }
+        val shown = places.sortedByDescending { it.node.count }.take(MAX_PLACES)
+        return buildJsonObject {
+            put("places", JsonArray(shown.map { p -> buildJsonObject { put("name", p.label); put("level", p.level); put("records", p.node.count) } }))
+            if (places.size > shown.size) put("more_places", places.size - shown.size)
+            put("records_without_location", rest.firstOrNull { it.node.key == PlaceKey.NO_LOCATION }?.node?.count ?: 0)
+        }
     }
 
     private suspend fun listCategories(a: Inputs): JsonObject {
@@ -280,6 +350,7 @@ class RecordTools(val definitions: List<ToolDefinition>, private val source: Rec
             if (type != RecordType.INCOME) {
                 put("expenses", money(f.total(expenses)))
                 put("expense_records", expenses.size)
+                f.average(expenses)?.let { put("average_per_expense_record", money(it)) }
                 if (f.days > 0) put("average_expenses_per_day", money(f.total(expenses) / f.days))
             }
             if (type != RecordType.EXPENSE) {
@@ -297,7 +368,16 @@ class RecordTools(val definitions: List<ToolDefinition>, private val source: Rec
         class Group(val label: String, val records: List<SearchRecord>, val parent: String? = null) {
             val sum = f.total(records)
         }
-        val overTime = by != GroupBy.CATEGORY && by != GroupBy.NAME
+        val overTime = by.isTime
+        /** Records by place: the name most of them have, and what is around it. */
+        fun byPlace(key: (Place) -> String, name: (Place) -> String?, around: (Place) -> List<String?>) = f.records.groupBy { r ->
+            r.location?.place.let { if (it?.countryCode == null) PlaceKey.of(it).single() else key(it) }
+        }.map { (_, xs) ->
+            val places = xs.mapNotNull { r -> r.location?.place?.takeIf { it.countryCode != null } }
+            val label = places.mapNotNull(name).groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+            Group(label ?: if (places.isNotEmpty()) "Not known" else if (xs.first().location == null) "No Location" else Place.UNNAMED,
+                xs, places.firstOrNull()?.let(around)?.filterNotNull()?.joinToString(", ")?.ifEmpty { null })
+        }.sortedByDescending { it.sum }
         val names = if (by == GroupBy.CATEGORY) source.categories().associate { it.id to it.name } else emptyMap()
         val groups = when {
             by == GroupBy.CATEGORY -> f.records.groupBy { it.category?.id }.map { (_, xs) ->
@@ -306,6 +386,9 @@ class RecordTools(val definitions: List<ToolDefinition>, private val source: Rec
             }.sortedByDescending { it.sum }
             by == GroupBy.NAME -> f.records.groupBy { TextFold.fold(it.tx.name) }.map { (_, xs) -> Group(xs.maxBy { it.tx.from }.tx.name, xs) }
                 .sortedByDescending { it.sum }
+            by == GroupBy.COUNTRY -> byPlace(PlaceKey::country, { it.country }) { emptyList() }
+            by == GroupBy.REGION -> byPlace(PlaceKey::region, { it.region }) { listOf(it.country) }
+            by == GroupBy.CITY -> byPlace(PlaceKey::city, { it.city }) { listOf(it.region, it.country) }
             else -> {
                 fun start(d: LocalDate) = when (by) {
                     GroupBy.DAY -> d
@@ -340,6 +423,7 @@ class RecordTools(val definitions: List<ToolDefinition>, private val source: Rec
                     g.parent?.let { put("parent", it) }
                     put("total", money(g.sum))
                     put("count", g.records.size)
+                    f.average(g.records)?.let { put("average_per_record", money(it)) }
                     if (total > 0) put("percent", percent(g.sum / total))
                 }
             }))
@@ -432,6 +516,7 @@ class RecordTools(val definitions: List<ToolDefinition>, private val source: Rec
         const val MAX_RECORDS = 50
         const val MAX_GROUPS = 100
         const val TOP_GROUPS = 30
+        const val MAX_PLACES = 150
 
         fun money(a: Double): JsonPrimitive = JsonPrimitive(BigDecimal.valueOf(a).setScale(2, RoundingMode.HALF_UP))
         fun percent(a: Double): JsonPrimitive = JsonPrimitive(BigDecimal.valueOf(a * 100).setScale(1, RoundingMode.HALF_UP))

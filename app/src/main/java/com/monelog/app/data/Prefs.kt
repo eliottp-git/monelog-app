@@ -89,7 +89,16 @@ class Prefs(context: Context) {
     private val _locationsOn = MutableStateFlow(if (sp.contains("locations_on")) sp.getBoolean("locations_on", false) else null)
     val locationsOn: StateFlow<Boolean?> = _locationsOn.asStateFlow()
     fun setLocationsOn(on: Boolean) {
-        sp.edit().putBoolean("locations_on", on).apply(); _locationsOn.value = on
+        sp.edit().putBoolean("locations_on", on).remove("locations_ask_again").apply(); _locationsOn.value = on
+    }
+
+    /** When to bring the question up once more after a "Not Now"; null when there is no reminder to come. */
+    val askAboutLocationsAgainAt: Long? get() = sp.getLong("locations_ask_again", 0).takeIf { it > 0 }
+
+    /** The answer "Not Now". Only the first one is followed by a reminder, at [remindAt]. */
+    fun declineLocations(remindAt: Long?) {
+        setLocationsOn(false)
+        if (remindAt != null) sp.edit().putLong("locations_ask_again", remindAt).apply()
     }
 
     /** The Supabase project has no table for locations yet, so they are only on this phone. */

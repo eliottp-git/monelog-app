@@ -26,14 +26,15 @@ Anthropic describes its OpenAI-compatible address as meant mainly for testing an
 
 ## Tools
 
-All of them only read. They can filter by period, type, category (or all but some), words anywhere in the record, text in the name or note, the currency it was entered in, and amount. They are described in `app/src/main/assets/assistant-tools.json`, apart from the code, so that another program can offer the same ones. `inputs` at the top describes the inputs that several tools share; a tool lists the ones it takes, and adds or replaces some in `own`.
+All of them only read. They can filter by period, type, category (or all but some), words anywhere in the record, text in the name or note, the currency it was entered in, the place the record was made, and amount. They are described in `app/src/main/assets/assistant-tools.json`, apart from the code, so that another program can offer the same ones. `inputs` at the top describes the inputs that several tools share; a tool lists the ones it takes, and adds or replaces some in `own`.
 
 | Tool | What it returns |
 |---|---|
 | `list_categories` | Category names, type, parent and number of records |
+| `list_places` | Countries, regions and cities with records, and how many records have no location |
 | `search_records` | Matching records, with the count and total of all matches |
-| `get_totals` | Income, expenses, net and the average expense per day |
-| `get_breakdown` | Totals by category, record name, day, week or month |
+| `get_totals` | Income, expenses, net, and the average expense per day and per record |
+| `get_breakdown` | Totals by category, record name, country, region, city, day, week or month |
 | `compare_periods` | The change between two periods, overall and by category |
 | `get_top_records` | The biggest records |
 
@@ -43,11 +44,17 @@ Three more put something on the screen under the answer. They are marked `app_on
 |---|---|
 | `show_records` | A scrollable list of every matching record; tapping one opens it. Amounts are in the main currency, with the other currencies chosen in Settings below. |
 | `show_chart` | Totals per day, week or month as bars, or a line per category. Drawn with the charts of the Analytics screen. |
-| `show_analytics_button` | A button that opens Analytics on the same period, categories and currencies. A chart gets one by itself when Analytics can filter the same way. |
+| `show_analytics_button` | A button that opens Analytics on the same period, categories, places and currencies. A chart gets one by itself when Analytics can filter the same way. |
 
 These cards hold the filters and not the figures, so they follow later changes to the records.
 
 Amounts are converted to the main currency chosen in Settings, at each record's own day's rate. Records after today are left out unless asked for. Anything that makes a figure incomplete, such as a missing exchange rate or a period that is not over, is returned in `notes`. A wrong input returns `{"error": …}` saying what to fix, so the model can try again.
+
+## Places
+
+A place goes to the provider only as a name, and only when a question is about places: from `list_places`, a place filter, or a split by country, region or city. Single records are sent without their place, and positions (latitude and longitude) are never sent.
+
+The model gives places by name: "Spain", "Granada", or "Granada, Spain". When one name fits two places in different countries or regions, the tool returns an error that lists them. When a place filter is on, `notes` says how many other records match everything else but have no location, so a figure that may be too low is not passed off as complete.
 
 ## The API key
 

@@ -64,10 +64,11 @@ class Repository(
         if (missing) all - places else all
     }
 
-    /** Saved records as CSV (all, or between two dates inclusive), in the format the importer reads. */
+    /** Saved records as CSV (all, or between two dates inclusive), with their locations, in the format the importer reads. */
     suspend fun exportCsv(from: java.time.LocalDate? = null, to: java.time.LocalDate? = null): Pair<String, Int> {
         val zone = java.time.ZoneId.systemDefault()
         val cats = db.categories().all().associateBy { it.id }
+        val places = db.locations().all().associateBy { it.id }
         val start = from?.atStartOfDay(zone)?.toInstant()?.toEpochMilli() ?: Long.MIN_VALUE
         val end = to?.plusDays(1)?.atStartOfDay(zone)?.toInstant()?.toEpochMilli() ?: Long.MAX_VALUE
         val rows = db.transactions().allForExport().filter { it.from in start until end }.map { t ->
@@ -81,7 +82,7 @@ class Repository(
                 c?.name.orEmpty(),
                 if (income) "income" else "expense",
                 t.description.orEmpty(),
-            )
+            ) + com.monelog.app.importer.Csv.locationCells(places[t.id])
         }
         return com.monelog.app.importer.Csv.write(rows) to rows.size
     }

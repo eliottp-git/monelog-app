@@ -6,6 +6,8 @@ import androidx.room.Room
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.monelog.app.data.*
 import com.monelog.app.fx.FxRepository
+import com.monelog.app.importer.Csv
+import com.monelog.app.importer.HistoryImporter
 import com.monelog.app.location.FoundPlace
 import com.monelog.app.location.Place
 import com.monelog.app.location.PlaceLookup
@@ -131,6 +133,37 @@ class LocationSyncTest {
         assertEquals(mapOf("1" to "Granada", "2" to "Granada", "3" to "Home"), a.places())
         a.repo.nameLocations()
         assertEquals(1, lookup.asked)
+    }
+
+    @Test fun `a CSV carries locations to another phone`() = runBlocking {
+        a.db.categories().upsert(listOf(CategoryEntity(id = "food", name = "Food", icon = "food", color = 0, isIncome = false, position = 0)))
+        listOf("1", "2", "3").forEach { a.repo.saveTransaction(TransactionEntity(id = it, name = "Lunch $it", price = 10.0, currency = "USD", categoryId = "food", from = 1_700_000_000_000, completed = true)) }
+        a.repo.setLocations(listOf("1"), spot.copy(approximate = true).named(granada, PlaceSource.LOOKUP))
+        a.repo.setLocations(listOf("2"), spot.copy(latitude = -0.0000123))
+        val csv = a.repo.exportCsv().first
+        assertTrue(csv, "expense,,Granada,Andalusia,Spain,37.1761,-3.5881,yes" in csv)
+
+        val b = Phone("b")
+        val importer = HistoryImporter(app, b.db)
+        val rows = Csv.parse(csv)
+        assertEquals(2, importer.importRows(rows, "csv").locations)
+        val byName = b.db.transactions().allForExport().associate { it.name to b.repo.getLocation(it.id) }
+        assertEquals(listOf(granada, PlaceSource.MANUAL, true, 37.1761), byName["Lunch 1"]!!.let { listOf(it.place, it.placeSource, it.approximate, it.latitude) })
+        assertEquals(PlaceSource.PENDING to -0.000012, byName["Lunch 2"]!!.let { it.placeSource to it.latitude })
+        assertNull(byName["Lunch 3"])
+        b.sync.syncOnce()
+        assertEquals(2, cloud.ids(table).size)
+        // Importing again brings back nothing that was removed since.
+        b.repo.setLocations(b.places().keys, null)
+        assertEquals(0, importer.importRows(rows, "csv").locations)
+        assertEquals(0, b.places().size)
+
+        assertEquals("Granada", Csv.parse(Csv.template()).single { it.city != null }.city)
+        val hand = Csv.parse("Date,Amount,City,Country,Latitude,Longitude\n2026-01-05,-3,Venice,it,,\n2026-01-06,-3,Venice,Italy,95,12\n2026-01-07,-4,,,,")
+        assertEquals(listOf("IT", "IT", null), hand.map { it.country })
+        assertEquals(0 to 2, importer.importRows(hand, "csv").let { it.locations to it.withoutPosition })
+        // Files from before locations still work.
+        assertEquals(1, Csv.parse("Date,Name,Amount\n2026-01-05,Tea,-3").size)
     }
 
     @Test fun `updating the app keeps every record and adds an empty table`() = runBlocking {

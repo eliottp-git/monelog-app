@@ -129,6 +129,41 @@ class LocationFlowTest {
         assertNull(saved(newest()!!.id))
     }
 
+    @Test fun notNowIsFollowedByOneReminder() {
+        notAskedYet()
+        open()
+        waitFor("Add a Location to New Records?")
+        ui.onAllNodesWithText("A reminder", substring = true).assertCountEquals(0)
+        ui.onNodeWithText("Not Now").performClick()
+        gone("Add a Location to New Records?")
+        val left = s.prefs.askAboutLocationsAgainAt!! - System.currentTimeMillis()
+        assertTrue("$left", left in 13 * 86_400_000L..14 * 86_400_000L)
+        fun comeBack() { activity.moveToState(androidx.lifecycle.Lifecycle.State.CREATED); activity.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED); ui.waitForIdle() }
+        comeBack()
+        ui.onAllNodesWithText("Add a Location to New Records?").assertCountEquals(0)
+
+        s.prefs.declineLocations(System.currentTimeMillis() - 1) // two weeks later
+        comeBack()
+        waitFor("A reminder: locations are still off")
+        shot("loc-reminder")
+        ui.onNodeWithText("Not Now").performClick()
+        gone("A reminder")
+        assertNull(s.prefs.askAboutLocationsAgainAt)
+        comeBack()
+        ui.onAllNodesWithText("Add a Location to New Records?").assertCountEquals(0)
+    }
+
+    @Test fun theReminderCanTurnItOnAndSettingsOffHasNone() {
+        s.prefs.declineLocations(System.currentTimeMillis() - 1); position.allowed = true
+        open()
+        waitFor("A reminder: locations are still off")
+        ui.onNodeWithText("Turn On").performClick()
+        gone("A reminder")
+        assertEquals(true, s.prefs.locationsOn.value)
+        s.prefs.setLocationsOn(false)
+        assertNull(s.prefs.askAboutLocationsAgainAt)
+    }
+
     @Test fun sayingYesIsFollowedByAndroidsQuestion() {
         notAskedYet()
         open()
