@@ -252,6 +252,65 @@ class ChatFlowTest {
         assertEquals(2, model.requests.last().second.getValue("messages").jsonArray.size)
     }
 
+    @Test fun providersWithTheirOwnRules() {
+        signedUp()
+        waitFor("Dinner 0")
+        val a = app.services.assistant
+        fun ask(q: String) { a.ask(q); ui.waitUntil(10_000) { !a.turns.value.last().isRunning } }
+        fun sent() = model.requests.last().second
+        // Gemini signs its tool calls and wants the signature back.
+        model.replies += """{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"c1","type":"function","extra_content":{"google":{"thought_signature":"sig"}},"function":{"name":"get_totals","arguments":"{}"}}]}}]}"""
+        model.replies += answer("Signed.")
+        ask("One")
+        assertEquals("Signed.", a.turns.value.last().answer)
+        val back = sent().getValue("messages").jsonArray[2].jsonObject.getValue("tool_calls").jsonArray[0].jsonObject
+        assertEquals("sig", back.getValue("extra_content").jsonObject.getValue("google").jsonObject.getValue("thought_signature").jsonPrimitive.content)
+        assertNull(sent()["reasoning_effort"])
+
+        // OpenAI's newer models want thinking off when there are tools. That is remembered.
+        val refusal = """400:{"error":{"message":"Function tools with reasoning_effort are not supported for this model. Use /v1/responses or set reasoning_effort to 'none'."}}"""
+        model.replies += refusal
+        model.replies += answer("No thinking.")
+        ask("Two")
+        assertEquals("No thinking.", a.turns.value.last().answer)
+        assertEquals("none", sent().getValue("reasoning_effort").jsonPrimitive.content)
+        val before = model.requests.size
+        model.replies += answer("Remembered.")
+        ask("Three")
+        assertEquals("Remembered.", a.turns.value.last().answer)
+        assertEquals(before + 1, model.requests.size)
+
+        // Some can't be used at all.
+        app.services.assistantSettings.save("https://ai.example/v1", "too-new", "")
+        model.replies += refusal
+        model.replies += "400:" + """{"error":{"message":"Unsupported value: 'reasoning_effort' does not support 'none' with this model."}}"""
+        ask("Four")
+        assertTrue(a.turns.value.last().error!!, a.turns.value.last().error!!.startsWith("This model can't use this app's tools."))
+    }
+
+    @Test fun everyProviderCanBeChosen() {
+        waitFor("Dinner 0")
+        ui.onNodeWithContentDescription("Ask AI").performClick()
+        waitFor("Ask questions about your records")
+        ui.onNodeWithText("Set up").performClick()
+        ui.onNodeWithText("Gemini").performClick()
+        ui.onNodeWithText("API key").performTextInput("gemini-key")
+        ui.onNodeWithText("Claude").performClick()
+        ui.onNodeWithText("claude-haiku-5-5").assertExists()
+        // The key typed for Gemini is gone.
+        ui.onNodeWithText("Save and test").assertIsNotEnabled()
+        ui.onNodeWithText("API key").performTextInput("claude-key")
+        shot("chat-providers")
+        model.replies += answer("OK")
+        ui.onNodeWithText("Save and test").performClick()
+        waitFor("It works. claude-haiku-5-5 answered.")
+        assertEquals("https://api.anthropic.com/v1/chat/completions", model.requests.last().first)
+        assertEquals(listOf<String?>("Bearer claude-key"), model.keys)
+        ui.onNodeWithText("Other").performClick()
+        ui.onNodeWithText("claude-haiku-5-5").assertDoesNotExist()
+        ui.onNodeWithText("Address").assertExists()
+    }
+
     @Test fun aKeyIsNotSentToAnotherProvider() {
         signedUp()
         val s = app.services.assistantSettings

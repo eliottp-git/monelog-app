@@ -15,6 +15,15 @@ All sums are done by the app, not by the model. "Based on" under an answer shows
 
 The instructions also keep the model to the records: it declines anything else, such as a recipe, in one sentence. This is a request to the model and not a lock, so how well it holds depends on the model.
 
+## Providers
+
+Settings has shortcuts for Z.ai, Claude, Gemini, OpenAI, DeepSeek, Mistral, Grok, Groq and OpenRouter. "Other" takes any https address that accepts the same format. All of them get the same request, with two things to know:
+
+- Newer OpenAI models refuse tools in this format unless `reasoning_effort` is `none`. When a provider answers with that error, the app asks again with it. Some of OpenAI's largest models only take tools in OpenAI's own newer format, which the app doesn't speak; "Save and test" says so.
+- Gemini puts a signature inside each tool call and refuses the next request without it. The app sends tool calls back exactly as they came.
+
+Anthropic describes its OpenAI-compatible address as meant mainly for testing and comparing models.
+
 ## Tools
 
 All of them only read. They can filter by period, type, category (or all but some), words anywhere in the record, text in the name or note, the currency it was entered in, and amount. They are described in `app/src/main/assets/assistant-tools.json`, apart from the code, so that another program can offer the same ones. `inputs` at the top describes the inputs that several tools share; a tool lists the ones it takes, and adds or replaces some in `own`.
