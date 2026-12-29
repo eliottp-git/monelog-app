@@ -42,8 +42,8 @@ android {
         applicationId = "com.monelog.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
         val sbUrl = if (publicBuild) "" else localProps.getProperty("supabase.url", "")
         val sbKey = if (publicBuild) "" else localProps.getProperty("supabase.key", "")
         buildConfigField("String", "SUPABASE_URL", "\"$sbUrl\"")
