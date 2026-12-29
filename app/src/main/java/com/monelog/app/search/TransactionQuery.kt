@@ -43,6 +43,8 @@ data class TransactionQuery(
     /** Page of matches to return; totals always cover every match. Null = all of them. */
     val limit: Int? = null,
     val offset: Int = 0,
+    /** Category ids to leave out, subcategories included; wins over [categoryIds]. */
+    @SerialName("exclude_category_ids") val excludeCategoryIds: Set<String> = emptySet(),
 ) {
     /** What is wrong with this query, in words a caller can act on; empty when it can run. */
     fun problems(): List<String> = buildList {

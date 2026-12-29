@@ -74,6 +74,17 @@ class Prefs(context: Context) {
         get() = sp.getString("sb_email", null)
         set(v) = sp.edit().putString("sb_email", v).apply()
 
+    var assistantAddress: String
+        get() = sp.getString("ai_address", "")!!
+        set(v) = sp.edit().putString("ai_address", v).apply()
+    var assistantModel: String
+        get() = sp.getString("ai_model", "")!!
+        set(v) = sp.edit().putString("ai_model", v).apply()
+    /** The provider's API key, always encrypted; see AssistantSettings. */
+    var assistantKey: String?
+        get() = sp.getString("ai_key_encrypted", null)
+        set(v) = sp.edit().putString("ai_key_encrypted", v).apply()
+
     fun lastPull(table: String): String = sp.getString("pull_$table", "1970-01-01T00:00:00Z")!!
     fun setLastPull(table: String, ts: String) = sp.edit().putString("pull_$table", ts).apply()
 

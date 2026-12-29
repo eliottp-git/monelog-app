@@ -58,13 +58,13 @@ private val OnCard = Color(0xFFF2F2F7)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AnalyticsScreen(vm: AnalyticsViewModel, onBack: () -> Unit, onOpen: (id: String) -> Unit) {
+fun AnalyticsScreen(vm: AnalyticsViewModel, startIncome: Boolean = false, onBack: () -> Unit, onOpen: (id: String) -> Unit) {
     val report by vm.report.collectAsStateWithLifecycle()
     val f by vm.filters.collectAsStateWithLifecycle()
     val cats by vm.categories.collectAsStateWithLifecycle()
     val hidden by vm.hidden.collectAsStateWithLifecycle()
     var sheet by remember { mutableStateOf<String?>(null) }
-    var side by rememberSaveable { mutableStateOf(false) } // false = expenses, true = income
+    var side by rememberSaveable { mutableStateOf(startIncome) } // false = expenses, true = income
     val filtered = f.categories != CategoryFilter.All
 
     Scaffold(
@@ -494,7 +494,7 @@ internal fun SectionTitle(title: String, sub: String? = null) {
     Spacer(Modifier.height(10.dp))
 }
 
-private fun title(b: Bucket, grain: Grain): String = when (grain) {
+internal fun title(b: Bucket, grain: Grain): String = when (grain) {
     Grain.Day -> b.start.format(DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.US))
     Grain.Week -> "${b.start.format(DateTimeFormatter.ofPattern("d MMM", Locale.US))} – ${b.end.format(dFmt)}"
     Grain.Month -> b.start.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.US))
