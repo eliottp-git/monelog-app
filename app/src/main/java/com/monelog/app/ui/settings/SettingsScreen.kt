@@ -65,7 +65,7 @@ fun SettingsScreen(services: Services, onBack: () -> Unit, onCategories: () -> U
                     val r = services.importer.importRows(rows, "csv")
                     services.scheduler.requestSync(0); services.prefetchAllRates()
                     services.scope.launch { services.repo.nameLocations() }
-                    "Read ${r.transactions} rows (already-imported ones are skipped), ${r.categories} new categories, ${r.locations} new locations." +
+                    "Added ${r.transactions} records, ${r.categories} categories and ${r.locations} locations. ${r.skipped} rows were already in the app." +
                         if (r.withoutPosition > 0) " ${r.withoutPosition} rows name a place without a latitude and longitude, so they have no location yet." else ""
                 }
             } catch (e: Exception) { "Import failed: ${e.message}" }
@@ -205,7 +205,7 @@ fun SettingsScreen(services: Services, onBack: () -> Unit, onCategories: () -> U
             }
 
             Section("Data") {
-                Text("Import records from a CSV file. Rows you already have are skipped. Start from the template to see the columns.", color = Muted, fontSize = 13.sp)
+                Text("Import records from a CSV file. Records you already have are skipped. Start from the template to see the columns.", color = Muted, fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { pickCsv.launch(arrayOf("text/*", "text/csv", "text/comma-separated-values", "application/octet-stream")) }) {
                         Text("Import CSV")

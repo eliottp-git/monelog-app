@@ -166,6 +166,52 @@ class LocationSyncTest {
         assertEquals(1, Csv.parse("Date,Name,Amount\n2026-01-05,Tea,-3").size)
     }
 
+    @Test fun `importing an export back changes nothing, and new rows are still added`() = runBlocking {
+        a.db.categories().upsert(listOf(
+            CategoryEntity(id = "food", name = "Food", icon = "food", color = 0, isIncome = false, position = 0),
+            CategoryEntity(id = "pay", name = "Salary", icon = "pay", color = 0, isIncome = true, position = 0)))
+        val at = java.time.LocalDate.of(2026, 1, 5).atTime(23, 30).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        suspend fun add(id: String, name: String, price: Double, category: String? = "food", note: String? = null) = a.repo.saveTransaction(
+            TransactionEntity(id = id, name = name, description = note, price = price, currency = "USD", categoryId = category, from = at, completed = true))
+        add("1", "Coffee", 3.5); add("2", "Coffee", 3.5); add("3", "Pay", 1000.0, "pay"); add("4", "Odd", 0.1 + 0.2, null)
+        add("5", "Say \"hi\", twice", 8.0, note = "First line\n\nThird \"line\", with commas")
+        a.repo.setLocations(listOf("5"), spot.named(granada, PlaceSource.LOOKUP))
+        val importer = HistoryImporter(app, a.db)
+        suspend fun records() = a.db.transactions().allForExport().size
+        val csv = a.repo.exportCsv().first
+        a.sync.syncOnce()
+
+        assertEquals("First line\n\nThird \"line\", with commas" to "Granada", Csv.parse(csv).single { it.city != null }.let { it.description to it.city })
+        assertEquals(HistoryImporter.Result(transactions = 0, skipped = 5, categories = 0), importer.importRows(Csv.parse(csv), "csv"))
+        assertEquals(5 to 0, records() to a.repo.pendingCount.first())
+
+        // A third coffee that day is a new one, once.
+        val more = csv + "2026-01-05,Coffee,-3.50,usd,Food,expense,,,,,,,\n"
+        assertEquals(1 to 5, importer.importRows(Csv.parse(more), "csv").let { it.transactions to it.skipped })
+        assertEquals(0, importer.importRows(Csv.parse(more), "csv").transactions)
+        assertEquals(6, records())
+
+        // An imported record that was edited since is known by the old file and by a new export.
+        val third = a.db.transactions().allForExport().single { it.importedFrom == "csv" }
+        a.repo.saveTransaction(third.copy(name = "Tea"))
+        assertEquals(0, importer.importRows(Csv.parse(more), "csv").transactions)
+        assertEquals(0, importer.importRows(Csv.parse(a.repo.exportCsv().first), "csv").transactions)
+        // One that was deleted stays deleted.
+        a.repo.deleteTransaction(third.id)
+        assertEquals(0, importer.importRows(Csv.parse(more), "csv").transactions)
+        assertEquals(5, records())
+
+        // A place filled in by hand reaches the record that is already there.
+        val placed = csv.replace("Pay,1000,USD,Salary,income,,,,,,,", "Pay,1000,USD,Salary,income,,Granada,Andalusia,Spain,37.1761,-3.5881,")
+        assertNotEquals(csv, placed)
+        assertEquals(0 to 1, importer.importRows(Csv.parse(placed), "csv").let { it.transactions to it.locations })
+        assertEquals("Granada", a.repo.getLocation("3")!!.city)
+        // Rows with no name or category, and a stray quote.
+        val bare = "Date,Name,Amount,Currency\n2026-02-01,,-4,USD\n2026-02-02,5\" pipe,-6,USD\n2026-02-03,Tape,-2,USD"
+        assertEquals(3 to 0, importer.importRows(Csv.parse(bare), "csv").let { it.transactions to it.skipped })
+        assertEquals(0 to 3, importer.importRows(Csv.parse(a.repo.exportCsv(java.time.LocalDate.of(2026, 2, 1)).first), "csv").let { it.transactions to it.skipped })
+    }
+
     @Test fun `updating the app keeps every record and adds an empty table`() = runBlocking {
         val file = app.getDatabasePath("monelog.db").apply { parentFile!!.mkdirs() }
         val schema = Json.parseToJsonElement(File("schemas/com.monelog.app.data.AppDatabase/2.json").readText()).jsonObject["database"]!!.jsonObject
