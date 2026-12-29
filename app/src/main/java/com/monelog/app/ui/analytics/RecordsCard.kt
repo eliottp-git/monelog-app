@@ -46,25 +46,34 @@ fun RecordsCard(r: Report, sd: Side, onOpen: (String) -> Unit) {
     }
 }
 
-/** One record in a compact list, with its amount in [display]. */
+/**
+ * One record in a compact list, with its amount in [display]. Below it are its amounts in [others], and
+ * always the one it was entered with.
+ */
 @Composable
-internal fun RecordLine(item: Item, display: String, details: String, signed: Boolean = false, onOpen: (String) -> Unit) {
+internal fun RecordLine(item: Item, display: String, details: String, others: List<String> = emptyList(), note: String? = null, signed: Boolean = false, onOpen: (String) -> Unit) {
     val t = item.tx
-    val amount = item.amounts[display]
+    fun own(c: String) = t.currency.equals(c, true)
+    val below = (if (own(display) || others.any(::own)) others else listOf(t.currency) + others).filter { it != display }
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onOpen(t.id) }.padding(horizontal = 6.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         CatIcon(item.category?.icon, item.category?.color ?: NoCategoryColor, 32)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(t.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(details, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Spacer(Modifier.width(8.dp))
-        Column(horizontalAlignment = Alignment.End) {
-            val income = signed && item.isIncome
-            Text(if (amount == null) "…" else Money.format(amount, display, signed = signed, negative = !item.isIncome),
-                fontWeight = FontWeight.SemiBold, color = if (income) IncomeGreen else Color.Unspecified)
-            if (!t.currency.equals(display, true)) Text(Money.format(t.price, t.currency), color = Muted, fontSize = 12.sp)
+            Row {
+                Text(t.name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.width(8.dp))
+                Text(item.amounts[display]?.let { Money.format(it, display, signed = signed, negative = signed && !item.isIncome) } ?: "…",
+                    fontWeight = FontWeight.SemiBold, color = if (signed && item.isIncome) IncomeGreen else Color.Unspecified)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(details, Modifier.weight(1f), color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (below.isNotEmpty()) Text(
+                    below.joinToString("  ") { c -> (if (own(c)) t.price else item.amounts[c])?.let { Money.format(it, c) } ?: "…" },
+                    Modifier.padding(start = 8.dp), color = Muted, fontSize = if (below.size > 1) 11.sp else 12.sp, maxLines = 1, softWrap = false,
+                )
+            }
+            if (note != null) Text(note, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

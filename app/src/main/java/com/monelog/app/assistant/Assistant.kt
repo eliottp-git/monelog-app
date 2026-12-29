@@ -166,6 +166,7 @@ class Assistant(
             - When the user asks for a list of records, call show_records. The user sees the whole list, so don't repeat it: say how many there are and what they add up to.
             - When the answer is about change over time, call show_chart. The user sees the chart, so only point out what stands out in it.
             - When Analytics would help the user look further into the same records, call show_analytics_button. At most one per answer.
+            - Lists, charts and buttons appear below your text, so say "below", never "above".
             - For a single fact or a short ranking, words are enough. Never say that something is shown unless the tool returned "shown": true.
 
             Writing the answer:

@@ -30,7 +30,7 @@ Three more put something on the screen under the answer. They are marked `app_on
 
 | Tool | What it shows |
 |---|---|
-| `show_records` | A scrollable list of every matching record; tapping one opens it |
+| `show_records` | A scrollable list of every matching record; tapping one opens it. Amounts are in the main currency, with the other currencies chosen in Settings below. |
 | `show_chart` | Totals per day, week or month as bars, or a line per category. Drawn with the charts of the Analytics screen. |
 | `show_analytics_button` | A button that opens Analytics on the same period, categories and currencies. A chart gets one by itself when Analytics can filter the same way. |
 

@@ -11,6 +11,7 @@ import com.monelog.app.MainActivity
 import com.monelog.app.MonelogApp
 import com.monelog.app.Services
 import com.monelog.app.data.CategoryEntity
+import com.monelog.app.data.FxRateEntity
 import com.monelog.app.data.TransactionEntity
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -64,6 +65,8 @@ class ChatFlowTest {
             TransactionEntity(id = "t$i", name = "Dinner $i", price = p, currency = "THB", categoryId = "food",
                 from = LocalDate.now().atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), completed = true)
         })
+        s.db.fx().upsert(FxRateEntity(LocalDate.now().toString(), """{"usd":1,"eur":0.8,"gbp":0.7,"thb":32}"""))
+        s.fx.loadCache()
         activity = ActivityScenario.launch(MainActivity::class.java)
         Unit
     }
@@ -145,6 +148,7 @@ class ChatFlowTest {
 
     @Test fun listsChartsAndAnalytics() {
         signedUp()
+        app.services.prefs.setShownCurrencies(listOf("USD", "GBP", "EUR", "THB"))
         val month = YearMonth.now()
         fun at(d: LocalDate) = d.atTime(9, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         runBlocking {
@@ -165,6 +169,10 @@ class ChatFlowTest {
         model.replies += answer("There are **22 records** with 711 in the name or note.")
         type("List everything with 711")
         waitFor("22 Records")
+        // Baht first, then the other chosen currencies, for each record and for the total.
+        waitFor("-฿25,875.00")
+        waitFor("-\$808.59  ·  -£566.02  ·  -€646.88")
+        waitFor("\$58.69  £41.08  €46.95")
         shot("chat-list")
         // The list scrolls inside its card, and a record opens.
         ui.onNodeWithContentDescription("Records with 711").performScrollToIndex(21)

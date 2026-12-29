@@ -25,7 +25,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.monelog.app.Services
 import com.monelog.app.assistant.AnswerCard
 import com.monelog.app.search.RecordType
-import com.monelog.app.search.SearchResult
 import com.monelog.app.search.TransactionQuery
 import com.monelog.app.ui.Money
 import com.monelog.app.ui.analytics.BarChart
@@ -68,17 +67,21 @@ fun AnswerCards(services: Services, cards: List<AnswerCard>, onOpen: (String) ->
     }
 }
 
-private class Found(val currency: String, val result: SearchResult, val items: List<Item>) {
-    fun total(income: Boolean) = items.filter { it.isIncome == income }.sumOf { it.amounts[currency] ?: 0.0 }
+/** [others] are the secondary currencies chosen in Settings. */
+private class Found(val currency: String, val others: List<String>, val items: List<Item>) {
+    fun total(income: Boolean, c: String = currency) = items.filter { it.isIncome == income }.sumOf { it.amounts[c] ?: 0.0 }
 }
 
-/** The records behind a card as they are now, with their amounts in the main currency. */
+/** The records behind a card as they are now, with their amounts in the chosen currencies. */
 @Composable
 private fun found(services: Services, query: TransactionQuery): Found? {
     val flow = remember(query) {
-        combine(services.search.observe(flowOf(query)), services.prefs.mainCurrency) { r, currency ->
-            Found(currency, r, r.records.map { x ->
-                Item(x.tx, x.category, x.date, listOfNotNull(services.fx.convert(x.tx.price, x.tx.currency, currency, x.date)?.let { currency to it }).toMap())
+        combine(services.search.observe(flowOf(query)), services.prefs.mainCurrency, services.prefs.shownCurrencies) { r, main, shown ->
+            val others = shown - main
+            Found(main, others, r.records.map { x ->
+                Item(x.tx, x.category, x.date, (listOf(main) + others).mapNotNull { c ->
+                    services.fx.convert(x.tx.price, x.tx.currency, c, x.date)?.let { c to it }
+                }.toMap())
             })
         }.flowOn(Dispatchers.Default)
     }
@@ -100,16 +103,24 @@ private fun RecordList(services: Services, card: AnswerCard.Records, onOpen: (St
         if (f == null) { Spacer(Modifier.height(200.dp)); return@CardFrame }
         val expense = f.total(false)
         val income = f.total(true)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 2.dp, bottom = 8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 2.dp)) {
             Text(countLabel(f.items.size), color = Muted, fontSize = 13.sp)
             if (expense > 0) Text(Money.format(-expense, f.currency), color = ExpenseRed, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             if (income > 0) Text(Money.format(income, f.currency, signed = true), color = IncomeGreen, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
+        // Income less expenses, as under the totals of the search screen.
+        if (f.others.isNotEmpty()) Text(
+            (if (expense > 0 && income > 0) "Net " else "") +
+                f.others.joinToString("  ·  ") { c -> Money.format(f.total(true, c) - f.total(false, c), c, signed = true) },
+            color = Muted, fontSize = 12.sp,
+        )
+        Spacer(Modifier.height(8.dp))
         // About five and a half rows, so a cut-off one shows that there is more.
         LazyColumn(Modifier.heightIn(max = 336.dp).semantics { contentDescription = card.title }) {
             items(f.items, key = { it.tx.id }) { item ->
                 val note = item.tx.description?.takeIf { it.isNotBlank() }
-                RecordLine(item, f.currency, listOfNotNull(item.date.format(dayFmt), item.category?.name, note).joinToString(" · "), signed = true, onOpen = onOpen)
+                RecordLine(item, f.currency, listOfNotNull(item.date.format(dayFmt), item.category?.name).joinToString(" · "),
+                    others = f.others, note = note, signed = true, onOpen = onOpen)
             }
         }
     }
