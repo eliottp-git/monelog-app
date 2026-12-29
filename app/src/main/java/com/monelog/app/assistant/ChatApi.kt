@@ -13,6 +13,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -41,9 +42,29 @@ class ChatApi(http: OkHttpClient) {
     private val http = http.newBuilder().readTimeout(180, TimeUnit.SECONDS).build()
     private val jsonType = "application/json".toMediaType()
 
+    /** Models that only take tools when told not to think first, as address and model. */
+    private val withoutThinking = java.util.Collections.synchronizedSet(HashSet<String>())
+
     suspend fun send(to: Connection, messages: List<JsonObject>, tools: JsonArray): ChatReply {
         val base = AssistantSettings.parseAddress(to.address)
             ?: throw ChatException("The provider address in Settings has to start with https://")
+        val id = "$base ${to.model}"
+        var (code, body) = post(to, base, messages, tools, noThinking = id in withoutThinking)
+        // OpenAI's newer models refuse tools in this format unless thinking is off. No other provider
+        // is sent this setting, as some refuse what they don't know.
+        if (code == 400 && id !in withoutThinking && errorText(parse(body))?.contains("reasoning_effort") == true) {
+            val again = post(to, base, messages, tools, noThinking = true)
+            if (again.first in 200..299) withoutThinking += id
+            code = again.first; body = again.second
+        }
+        val json = parse(body)
+        if (code !in 200..299) throw ChatException(explain(code, errorText(json), base.host))
+        return read(json) ?: throw ChatException(errorText(json) ?: "${base.host} sent an answer this app can't read. Check the address in Settings.")
+    }
+
+    private fun parse(body: String): JsonElement? = runCatching { Json.parseToJsonElement(body) }.getOrNull()
+
+    private suspend fun post(to: Connection, base: HttpUrl, messages: List<JsonObject>, tools: JsonArray, noThinking: Boolean): Pair<Int, String> {
         val request = try {
             Request.Builder()
                 .url(base.newBuilder().addPathSegments("chat/completions").build())
@@ -52,26 +73,26 @@ class ChatApi(http: OkHttpClient) {
                     put("model", to.model)
                     put("messages", JsonArray(messages))
                     if (tools.isNotEmpty()) put("tools", tools)
+                    if (noThinking) put("reasoning_effort", "none")
                 }.toString().toRequestBody(jsonType))
                 .build()
         } catch (e: IllegalArgumentException) {
             // Not e.message: it would show the key.
             throw ChatException("The API key has characters that can't be sent. Copy it again in Settings.")
         }
-        val (code, body) = try {
+        return try {
             http.newCall(request).await()
         } catch (e: SocketTimeoutException) {
             throw ChatException("${base.host} took too long to answer. Try again.")
         } catch (e: IOException) {
             throw ChatException("Couldn't reach ${base.host}. Check your internet connection and the address in Settings.")
         }
-        val json = runCatching { Json.parseToJsonElement(body) }.getOrNull()
-        if (code !in 200..299) throw ChatException(explain(code, errorText(json), base.host))
-        return read(json) ?: throw ChatException(errorText(json) ?: "${base.host} sent an answer this app can't read. Check the address in Settings.")
     }
 
     private fun explain(code: Int, detail: String?, host: String): String {
         val said = detail?.let { " $host says: $it" }.orEmpty()
+        if (code == 400 && detail != null && ("reasoning_effort" in detail || "v1/responses" in detail))
+            return "This model can't use this app's tools. Choose another model from the same provider.$said"
         return when (code) {
             401, 403 -> "The API key was not accepted.$said"
             404 -> "Nothing found at this address, or no such model. Check both in Settings.$said"
@@ -84,7 +105,7 @@ class ChatApi(http: OkHttpClient) {
     private fun errorText(json: JsonElement?): String? {
         val root = ((json as? JsonArray)?.firstOrNull() ?: json) as? JsonObject ?: return null
         val e = root["error"]
-        return (((e as? JsonObject)?.get("message") ?: e ?: root["message"]) as? JsonPrimitive)?.contentOrNull?.take(300)
+        return (((e as? JsonObject)?.get("message") ?: e ?: root["message"] ?: root["detail"]) as? JsonPrimitive)?.contentOrNull?.take(300)
     }
 
     private fun read(json: JsonElement?): ChatReply? {

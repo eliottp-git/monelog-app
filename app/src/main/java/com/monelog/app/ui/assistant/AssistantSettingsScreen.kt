@@ -22,11 +22,17 @@ import com.monelog.app.ui.settings.Section
 import com.monelog.app.ui.theme.*
 import kotlinx.coroutines.launch
 
-/** Shortcuts for the address; any other provider that takes the same format can be typed in. */
+/** Shortcuts that fill in the address and a low-cost model; any other provider that takes the same format can be typed in. */
 private class Provider(val name: String, val address: String, val model: String = "")
 private val providers = listOf(
     Provider("Z.ai (GLM)", "https://api.z.ai/api/paas/v4", "glm-5.3-flash"),
-    Provider("OpenAI", "https://api.openai.com/v1"),
+    Provider("Claude", "https://api.anthropic.com/v1", "claude-haiku-5-5"),
+    Provider("Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-3.8-flash"),
+    Provider("OpenAI", "https://api.openai.com/v1", "gpt-6-luna"),
+    Provider("DeepSeek", "https://api.deepseek.com", "deepseek-flash"),
+    Provider("Mistral", "https://api.mistral.ai/v1", "mistral-small-latest"),
+    Provider("Grok", "https://api.x.ai/v1", "grok-4.7"),
+    Provider("Groq", "https://api.groq.com/openai/v1"),
     Provider("OpenRouter", "https://openrouter.ai/api/v1"),
 )
 
@@ -80,13 +86,13 @@ fun AssistantSettingsScreen(services: Services, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Section("Provider") {
-                Text("Works with any provider that accepts the OpenAI chat format. Pick one or enter its address.", color = Muted, fontSize = 13.sp)
+                Text("Works with any provider that accepts the OpenAI chat format and tools. Pick one, or choose Other and enter its address.", color = Muted, fontSize = 13.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    providers.forEach { p ->
-                        FilterChip(selected = AssistantSettings.tidyAddress(address) == p.address, onClick = {
-                            if (AssistantSettings.tidyAddress(address) != p.address) { address = p.address; model = p.model; result = null }
-                        }, label = { Text(p.name) })
-                    }
+                    val current = providers.find { it.address == AssistantSettings.tidyAddress(address) }
+                    // A key typed for one provider must not go to the next.
+                    fun choose(p: Provider?) { if (p != current) { address = p?.address.orEmpty(); model = p?.model.orEmpty(); key = ""; result = null } }
+                    providers.forEach { p -> FilterChip(selected = p == current, onClick = { choose(p) }, label = { Text(p.name) }) }
+                    FilterChip(selected = current == null, onClick = { choose(null) }, label = { Text("Other") })
                 }
                 OutlinedTextField(address, { address = it }, label = { Text("Address") }, placeholder = { Text("https://…") }, singleLine = true,
                     isError = address.isNotBlank() && !validAddress,
