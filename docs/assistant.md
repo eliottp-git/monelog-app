@@ -13,6 +13,8 @@ The provider keeps nothing between requests, so every request carries the conver
 
 All sums are done by the app, not by the model. "Based on" under an answer shows each tool that was used, its inputs and exactly what was sent back.
 
+The instructions also keep the model to the records: it declines anything else, such as a recipe, in one sentence. This is a request to the model and not a lock, so how well it holds depends on the model.
+
 ## Tools
 
 All of them only read. They can filter by period, type, category (or all but some), words anywhere in the record, text in the name or note, the currency it was entered in, and amount. They are described in `app/src/main/assets/assistant-tools.json`, apart from the code, so that another program can offer the same ones. `inputs` at the top describes the inputs that several tools share; a tool lists the ones it takes, and adds or replaces some in `own`.
